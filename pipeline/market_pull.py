@@ -86,6 +86,7 @@ METRICS = {
     "hh_g5": ("Household growth, about 5 years", "%", "Census ACS (B11001)", "https://data.census.gov/table?q=B11001"),
     "med_hhi": ("Median household income", "$", "Census ACS (B19013)", "https://data.census.gov/table?q=B19013"),
     "inc_g5_real": ("Real median household income growth, about 5 years", "%", "Census ACS (B19013) and BLS CPI-U", "https://data.census.gov/table?q=B19013"),
+    "age65_g5": ("Growth in residents aged 65+, about 5 years", "%", "Census ACS (B01001)", "https://data.census.gov/table?q=B01001"),
     "age65_share": ("Share of population aged 65+", "%", "Census ACS (B01001)", "https://data.census.gov/table?q=B01001"),
     "ba_share": ("Adults 25+ with a bachelor's degree or higher", "%", "Census ACS (B15003, B06009 or S1501)", "https://data.census.gov/table?q=S1501"),
     "ba_share_chg": ("Change in bachelor's-degree share, about 5 years", "pts", "Census ACS (B15003, B06009 or S1501)", "https://data.census.gov/table?q=S1501"),
@@ -99,7 +100,8 @@ METRICS = {
     "home_value": ("Median owner-occupied home value", "$", "Census ACS (B25077)", "https://data.census.gov/table?q=B25077"),
     "rent_to_income": ("Median rent as share of median household income", "%", "Census ACS (B25064, B19013)", "https://data.census.gov/table?q=B25064"),
     "jobs_k": ("Nonfarm jobs (thousands)", "thousands", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
-    "job_g1": ("Job growth, last 12 months", "%", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
+    "job_g1_annual": ("Job growth, latest full year (QCEW annual average, all jobs)", "%", "BLS QCEW (Quarterly Census of Employment and Wages)", "https://www.bls.gov/cew/"),
+    "job_g1": ("Job growth, last 12 months (BLS monthly survey, metros and US)", "%", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
     "job_g5": ("Job growth since 2019", "%", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
     "job_g10": ("Job growth, 10 years", "%", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
     "office_jobs_g5": ("Office-using job growth since 2019 (private information, finance, professional services)", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
@@ -130,8 +132,8 @@ METRICS = {
     "pop_g1": ("Population growth, latest year", "%", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
     "pop_accel": ("Population momentum: latest year minus 5-year CAGR", "pts", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
     "job_cagr": ("Job growth per year (CAGR) since 2019", "%/yr", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
-    "job_g1_prior": ("Job growth, the 12 months before that", "%", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
-    "job_accel": ("Job momentum: last 12 months minus the 12 months before", "pts", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
+    "job_g1_prior": ("Job growth, the 12 months before that (BLS monthly survey)", "%", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
+    "job_accel": ("Job momentum: last 12 months minus the 12 months before (BLS monthly survey)", "pts", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
     "hpi_g1": ("House price growth, 1 year (FHFA)", "%", "FHFA House Price Index via FRED", "https://fred.stlouisfed.org/"),
     "hpi_cagr5": ("House price growth per year (CAGR), 5 years (FHFA)", "%/yr", "FHFA House Price Index via FRED", "https://fred.stlouisfed.org/"),
     "list_price": ("Median home listing price", "$", "Realtor.com via FRED", "https://fred.stlouisfed.org/"),
@@ -576,7 +578,7 @@ class ACS:
 
     def get(self, geo, year):
         rec = u = survey = None
-        for survey in ("acs1", "acs5"):
+        for survey in ((self.force,) if getattr(self, "force", None) else ("acs1", "acs5")):
             rec, u, _ = self.fetch(geo, year, survey, self.CORE)
             if rec and (self.clean(rec.get("B19013_001E")) or 0) > 0:
                 break
@@ -625,7 +627,7 @@ class ACS:
         (the table named in prefer first, so a change over time compares the same table)."""
         order = sorted(self.EDU, key=lambda e: e[0] != prefer)
         for label, nums_, den, sub in order:
-            for survey in ("acs1", "acs5"):
+            for survey in ((self.force,) if getattr(self, "force", None) else ("acs1", "acs5")):
                 vars_ = nums_ + ([den] if den else [])
                 u = self.url(year, survey + sub if sub else survey, self.geo_q(geo), vars_)
                 status, body = http(u)
@@ -656,10 +658,17 @@ class ACS:
         if not now:  # under 65,000 people: no 1-year survey, and the newest 5-year survey may not be out yet
             yr = self.latest - 1
             now, s_now, u_now = self.get(geo, yr)
-        base, s_base, u_base = self.get(geo, self.base)
         if not now:
             log(f"{geo.name}: no ACS data")
             return
+        base, s_base, u_base = self.get(geo, self.base)
+        if base and s_base != s_now:  # never compare a 1-year survey with a 5-year one: use the same survey for both
+            keep = getattr(self, "force", None)
+            self.force = s_now
+            base, s_base, u_base = self.get(geo, self.base)
+            self.force = keep
+            if base and s_base != s_now:
+                base = None
         if base and geo.level == "cbsa" and not self.same_area(geo, base):
             log(f"{getattr(geo, 'label', geo.name)}: the metro's official boundary changed since {self.base}, so ACS "
                 f"{self.base}-{yr} changes are left out (they would compare different areas)")
@@ -678,8 +687,11 @@ class ACS:
             d = f(rec, den)
             n = [f(rec, v) for v in nums]
             return sum(n) / d * 100 if d and None not in n else None
+        keep = getattr(self, "force", None)
+        self.force = s_now  # the degree share comes from the same survey as everything else on the page
         ba, ba_src, ba_url = self.education(geo, yr)
-        add("ba_share", ba, f"{yr} ACS ({ba_src})" if ba_src else L, ba_url or u_now)
+        self.force = keep
+        add("ba_share", ba, f"{L} ({ba_src.split(',')[0]})" if ba_src else L, ba_url or u_now)
         add("median_age", f(now, "B01002_001E"), L, u_now)
         add("lfpr", ratio(now, ["B23025_002E"], "B23025_001E"), L, u_now)
         add("wfh_share", ratio(now, ["B08301_021E"], "B08301_001E"), L, u_now)
@@ -694,22 +706,27 @@ class ACS:
             add("rent_to_income", rent * 12 / inc * 100, L, u_now)
         geo.acs_pop = (yr, f(now, "B01003_001E"))
         if base:
-            if s_base != s_now:
-                log(f"{geo.name}: ACS {self.base} came from a different survey ({s_base}) than {yr} ({s_now}); growth is approximate")
+            span = f"{lab(s_base, self.base)} to {lab(s_now, yr)}"
+            tot0 = num(base.get("B01001_001E"))
+            old0 = sum(num(base.get(f"B01001_{i:03d}E")) or 0 for i in list(range(20, 26)) + list(range(44, 50)))
+            if old and old0:
+                add("age65_g5", pct(old, old0), span, u_now + " | " + u_base)
             hh0 = num(base["B11001_001E"])
-            add("hh_g5", pct(hh, hh0), f"{self.base}-{yr} ACS", u_now + " | " + u_base)
+            add("hh_g5", pct(hh, hh0), span, u_now + " | " + u_base)
             geo.hh_added = (hh - hh0) if hh and hh0 else None
             inc0 = num(base["B19013_001E"])
             c1, c0 = cpi.get(yr), cpi.get(self.base)
             if inc and inc0 and c1 and c0:
-                add("inc_g5_real", pct(inc / c1, inc0 / c0), f"{self.base}-{yr}, adjusted with CPI-U", u_now + " | " + u_base)
+                add("inc_g5_real", pct(inc / c1, inc0 / c0), f"{span}, adjusted with CPI-U", u_now + " | " + u_base)
             rent0 = num(base.get("B25064_001E"))
             if rent and rent0 and c1 and c0:
-                add("rent_g5_real", pct(rent / c1, rent0 / c0), f"{self.base}-{yr}, adjusted with CPI-U", u_now + " | " + u_base)
+                add("rent_g5_real", pct(rent / c1, rent0 / c0), f"{span}, adjusted with CPI-U", u_now + " | " + u_base)
+            self.force = s_now
             ba0, ba0_src, ba0_url = self.education(geo, self.base, prefer=(ba_src or "").split(",")[0])
+            self.force = keep
             if ba is not None and ba0 is not None:
                 note = "" if (ba_src or "").split(",")[0] == (ba0_src or "").split(",")[0] else f" ({ba0_src} vs {ba_src})"
-                add("ba_share_chg", ba - ba0, f"{self.base}-{yr} ACS{note}", (ba_url or "") + " | " + (ba0_url or ""))
+                add("ba_share_chg", ba - ba0, f"{span}{note}", (ba_url or "") + " | " + (ba0_url or ""))
 
 
 # --------------------------------------------------------------------------- BLS API (CES, LAUS, CPI)
@@ -751,15 +768,25 @@ def latest_month(pts, cap=None):
     m.sort()
     y, mo, v = m[-1]
     have = {(yy, mm): vv for yy, mm, vv in m}
-    prior = have.get((y - 1, mo))
     latest_month.prior_mo = mo
-    if prior is None:  # e.g. no October 2025 survey because of the federal shutdown: use the nearest month
-        for d in (-1, 1, -2, 2):
-            k = (y - 1 + (mo + d - 1) // 12, (mo + d - 1) % 12 + 1)
-            if k in have:
-                prior, latest_month.prior_mo = have[k], k[1]
-                break
-    return (y, mo, v), prior
+    return (y, mo, v), have.get((y - 1, mo))  # the same month a year earlier, or None (never a neighbouring month)
+
+
+def yoy_pair(pts, cap=None, back=0):
+    """The latest month that has the same month a year earlier (and, with back=1, two years earlier too):
+    (year, month, value, value a year earlier, value two years earlier). A 12-month change always compares the
+    same calendar month; if that month is missing (e.g. October 2025, not surveyed during the federal shutdown),
+    the change steps back to the latest month that has both, and its label says which months."""
+    m = [(y, int(p[1:]), v) for y, p, v in pts if p.startswith("M") and p != "M13"]
+    if cap:
+        m = [x for x in m if (x[0], x[1]) <= cap]
+    have = {(y, mo): v for y, mo, v in m}
+    for y, mo, v in sorted(m, reverse=True)[:14]:
+        a = have.get((y - 1, mo))
+        b = have.get((y - 2, mo))
+        if a is not None and (not back or b is not None):
+            return y, mo, v, a, b
+    return None
 
 
 def ces_ids(geo):
@@ -794,17 +821,18 @@ def bls_metrics(geo, add, data, employment_rows):
     sid = next((s for s in ces_ids(geo) if s in data), None)
     cap = bls_metrics.cap.get("ces") if geo.level == "us" else None
     if ces and latest_month(ces, cap)[0]:
-        (y, mo, v), prior = latest_month(ces, cap)
+        (y, mo, v), _ = latest_month(ces, cap)
         add("jobs_k", v, f"{MONTHS[mo - 1]} {y} (not seasonally adjusted)", bls_url(sid))
-        g1 = pct(v, prior)
-        add("job_g1", g1, f"{MONTHS[mo - 1]} {y - 1} to {MONTHS[mo - 1]} {y}", bls_url(sid))
-        m = {(yy, int(p[1:])): vv for yy, p, vv in ces if p != "M13"}
-        prior2 = m.get((y - 2, mo))
-        g0 = pct(prior, prior2)
-        if g0 is not None:
-            add("job_g1_prior", g0, f"{MONTHS[mo - 1]} {y - 2} to {MONTHS[mo - 1]} {y - 1}", bls_url(sid))
-            if g1 is not None:
-                add("job_accel", g1 - g0, "last 12 months vs the 12 months before", bls_url(sid))
+        pr = yoy_pair(ces, cap)
+        if pr:
+            y1, m1, v1, a1, _ = pr
+            add("job_g1", pct(v1, a1), f"{MONTHS[m1 - 1]} {y1 - 1} to {MONTHS[m1 - 1]} {y1} (BLS monthly survey)", bls_url(sid))
+        pr = yoy_pair(ces, cap, back=1)
+        if pr:
+            y1, m1, v1, a1, b1 = pr
+            g1, g0 = pct(v1, a1), pct(a1, b1)
+            add("job_g1_prior", g0, f"{MONTHS[m1 - 1]} {y1 - 2} to {MONTHS[m1 - 1]} {y1 - 1} (BLS monthly survey)", bls_url(sid))
+            add("job_accel", g1 - g0, f"{MONTHS[m1 - 1]} {y1 - 1} to {MONTHS[m1 - 1]} {y1} vs the 12 months before (BLS monthly survey)", bls_url(sid))
         a = annual(ces)
         full = [yy for yy in a if yy >= 2019]
         if 2019 in a and full:
@@ -821,10 +849,10 @@ def bls_metrics(geo, add, data, employment_rows):
         log(f"{geo.name}: no BLS metro jobs series found (tried {', '.join(ces_ids(geo))})")
 
     if geo.level == "us" and data.get("CUUR0000SA0"):
-        (y, mo, v), prior = latest_month(data["CUUR0000SA0"])
-        if prior:
-            pm = latest_month.prior_mo
-            add("cpi_g1", pct(v, prior), f"{MONTHS[pm - 1]} {y - 1} to {MONTHS[mo - 1]} {y}", bls_url("CUUR0000SA0"))
+        pr = yoy_pair(data["CUUR0000SA0"])
+        if pr:
+            y, mo, v, prior, _ = pr
+            add("cpi_g1", pct(v, prior), f"{MONTHS[mo - 1]} {y - 1} to {MONTHS[mo - 1]} {y}", bls_url("CUUR0000SA0"))
 
     lid = next((s for s in laus_ids(geo) if s in data), None)
     cap = bls_metrics.cap.get("laus") if geo.level == "us" else None
@@ -832,10 +860,11 @@ def bls_metrics(geo, add, data, employment_rows):
         (y, mo, v), prior = latest_month(data[lid], cap)
         add("unemp", v, f"{MONTHS[mo - 1]} {y} (not seasonally adjusted)", bls_url(lid))
         ts_add(geo, "Unemployment rate, annual average", sorted(annual(data[lid]).items()), "BLS LAUS")
-        if prior is not None:
-            pm = latest_month.prior_mo
-            note = "" if pm == mo else f" ({MONTHS[mo - 1]} {y - 1} not published)"
-            add("unemp_chg", v - prior, f"{MONTHS[pm - 1]} {y - 1} to {MONTHS[mo - 1]} {y}{note}", bls_url(lid))
+        pr = yoy_pair(data[lid], cap)
+        if pr:
+            y1, m1, v1, a1, _ = pr
+            note = "" if (y1, m1) == (y, mo) else f" (latest month with a year-earlier figure; {MONTHS[mo - 1]} {y - 1} wasn't published)"
+            add("unemp_chg", v1 - a1, f"{MONTHS[m1 - 1]} {y1 - 1} to {MONTHS[m1 - 1]} {y1}{note}", bls_url(lid))
     else:
         log(f"{geo.name}: no unemployment series found (tried {', '.join(laus_ids(geo))})")
 
@@ -979,6 +1008,15 @@ def qcew_metrics(geo, add):
     rows_base, url_base = qcew_year(area, 2019)
     now = qcew_sums(rows_now)
     pay_year, pay, pay_url = latest, now["pay"], url_now
+    # total jobs use the newest annual file (BLS publishes totals before industry detail), so counts and growth are current
+    tot_year, tot_url = latest, url_now
+    tot = qcew_boundary_fix(geo, area, tot_year, now)
+
+    def total_in(year):
+        rows_t, url_t = qcew_year(area, year)
+        if not rows_t:
+            return None, url_t
+        return qcew_boundary_fix(geo, area, year, qcew_sums(rows_t))["total"], url_t
     floor = getattr(qcew_metrics, "detail_year", None)
     if floor and floor < latest:  # every location and the US use the same year, so they compare
         rows_y, url_y = qcew_year(area, floor)
@@ -995,7 +1033,18 @@ def qcew_metrics(geo, add):
     now = qcew_boundary_fix(geo, area, latest, now)
     add("avg_pay", pay, f"{pay_year} annual", pay_url)
     if geo.level == "county":  # no CES series for counties: use QCEW for total jobs
-        add("jobs_k", now["total"] / 1000 if now["total"] else None, f"{latest} annual average (QCEW covered jobs)", url_now)
+        add("jobs_k", tot["total"] / 1000 if tot["total"] else None, f"{tot_year} annual average (QCEW covered jobs)", tot_url)
+    if tot["total"]:
+        t1, u1 = total_in(tot_year - 1)
+        if t1:
+            add("job_g1_annual", pct(tot["total"], t1), f"{tot_year - 1}-{tot_year} annual averages (QCEW)", tot_url + " | " + u1)
+        if geo.level == "county":
+            t5, u5 = total_in(2019)
+            if t5:
+                add("job_g5", pct(tot["total"], t5), f"2019-{tot_year} annual averages (QCEW)", tot_url + " | " + u5)
+            t10, u10 = total_in(tot_year - 10)
+            if t10:
+                add("job_g10", pct(tot["total"], t10), f"{tot_year - 10}-{tot_year} annual averages (QCEW)", tot_url + " | " + u10)
     urls = url_now + (" | " + url_base if base else "")
     if base:
         add("estabs_g5", pct(now["estabs"], base["estabs"]), f"2019-{latest} annual", urls)
@@ -1027,8 +1076,6 @@ def qcew_metrics(geo, add):
             if n_now and n_o:
                 add(f"{metric}_{suffix}", pct(n_now, n_o), f"{latest - yrs}-{latest} annual, {label}" + (f"; {note}" if note else ""),
                     url_now + " | " + url_o)
-        if geo.level == "county" and suffix == "g10" and other["total"]:
-            add("job_g10", pct(now["total"], other["total"]), f"{latest - 10}-{latest} annual (QCEW)", url_now + " | " + url_o)
 
     # risk: federal government jobs and the most concentrated industry (location quotient vs the US)
     us_rows, us_url = qcew_year("US000", latest)
@@ -1048,11 +1095,6 @@ def qcew_metrics(geo, add):
             add("top_lq", best[0], f"{latest} annual: {best[1]} ({best[2]:.0f}% of private jobs)", url_now + " | " + us_url)
         if now["federal"] is not None and now["total"] and us["federal"] and us["total"]:
             add("fed_lq", (now["federal"] / now["total"]) / (us["federal"] / us["total"]), f"{latest} annual", url_now + " | " + us_url)
-    if base and geo.level == "county":
-        add("job_g5", pct(now["total"], base["total"]), f"2019-{latest} annual (QCEW)", urls)
-        prev, _ = qcew_year(area, latest - 1)
-        if prev:
-            add("job_g1", pct(now["total"], qcew_sums(prev)["total"]), f"{latest - 1}-{latest} annual (QCEW)", url_now)
 
 
 # --------------------------------------------------------------------------- Building permits
@@ -1155,7 +1197,7 @@ def back(pts, months):
     ty, tm = divmod(target, 12)
     want = dt.date(ty, tm + 1, min(last.day, 28))  # same day of the month (matters for daily and weekly series)
     best = min(pts, key=lambda p: abs((dt.date.fromisoformat(p[0]) - want).days))
-    if abs((dt.date.fromisoformat(best[0]) - want).days) > 45:
+    if abs((dt.date.fromisoformat(best[0]) - want).days) > 20:  # same month only: never a neighbouring month
         return None, None
     return best[1], best[0]
 

@@ -46,6 +46,7 @@ METRICS = {
     "cmbs_office_occ": ("Average occupancy of CMBS-financed office buildings", "%", "SEC EDGAR CMBS filings (Form ABS-EE)", PAGE),
     "cmbs_retail_occ": ("Average occupancy of CMBS-financed retail properties", "%", "SEC EDGAR CMBS filings (Form ABS-EE)", PAGE),
 }
+MIN_LOANS, MIN_BAL = 5, 25_000_000  # below either, percentages and averages are hidden (one loan would be 0% or 100%)
 BETTER = {"cmbs_dlq": -1, "cmbs_low_dscr": -1, "cmbs_office_occ": 1, "cmbs_retail_occ": 1}
 SECTION = ("Securitized commercial loans (CMBS)", list(METRICS))
 
@@ -276,17 +277,22 @@ class CMBS:
             return []
         bal = sum(p["bal"] for p in ps)
         add("cmbs_bal", bal, per, PAGE)
-        if bal:
+        small = len(ps) < MIN_LOANS or bal < MIN_BAL
+        if small and level != "us":
+            pass  # too few loans: shares and averages would swing on one property, so only counts and the list are shown
+        elif bal:
             add("cmbs_office_bal", sum(p["bal"] for p in ps if p["type"] == "Office") / bal * 100, per, PAGE)
             add("cmbs_dlq", sum(p["bal"] for p in ps if p["status"] in DELINQUENT) / bal * 100, per, PAGE)
             with_dscr = [p for p in ps if p["dscr"] is not None]
             b2 = sum(p["bal"] for p in with_dscr)
-            if b2 and len(with_dscr) >= 3:
+            if b2 and len(with_dscr) >= MIN_LOANS:
                 add("cmbs_low_dscr", sum(p["bal"] for p in with_dscr if p["dscr"] < 1.0) / b2 * 100, per, PAGE)
         for t, key in (("Office", "cmbs_office_occ"), ("Retail", "cmbs_retail_occ")):
+            if small and level != "us":
+                break
             xs = [p for p in ps if p["type"] == t and p["occ"] is not None]
             w = sum(p["bal"] for p in xs)
-            if len(xs) >= 3 and w:
+            if len(xs) >= MIN_LOANS and w:
                 add(key, sum(p["occ"] * p["bal"] for p in xs) / w, per + f" ({len(xs)} properties, weighted by loan balance)", PAGE)
         if level == "us":
             return None

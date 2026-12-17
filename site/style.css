@@ -205,3 +205,5 @@ tbody tr:hover th[scope="row"] { background: var(--line-soft); }
 table.loans col.c-prop { width: 44%; }
 table.loans td.bad { color: var(--down); font-weight: 600; }
 .pad { padding: 4px 16px 12px; margin: 0; }
+.verdict { margin: 4px 0 6px; font-size: 14.5px; line-height: 1.45; }
+.verdict .muted { display: block; margin-top: 2px; }

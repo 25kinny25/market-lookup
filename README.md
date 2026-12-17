@@ -55,6 +55,26 @@ environment variable `COMPANY_SOURCES=off`.
 GSA's lease inventory (federal government leases, with square footage and expiry dates) comes from
 data.gov and is refreshed weekly. Each lease is placed in a county using its city name.
 
+## HUD-USPS vacancy data (business address vacancy)
+
+The Postal Service's count of vacant business addresses by census tract is the closest free, nationwide proxy for
+commercial vacancy. HUD shares it only with registered users, so the weekly build can't download it on its own.
+
+1. Create a free account at https://www.huduser.gov/portal/datasets/usps.html and request access to the
+   "USPS Vacancy Data" (HUD approves it, usually within a few days; government or nonprofit use is required).
+2. Once approved, download the **census tract** file for each quarter you want (the latest 5 quarters at least, so the
+   tool can show the change over a year). Files come as .zip, .csv, .xlsx or .dbf.
+3. Save .zip, .csv, .txt or .dbf files (not .xlsx: open it and "Save As" CSV) into `pipeline/hud_usps/` in this
+   repository. The file name must include the quarter, e.g. `USPS_tract_2025Q3.zip` (or `..._202509...`). Commit and
+   push them.
+4. The next build (or Actions → "Refresh data and publish site" → Run workflow) adds a "Commercial vacancy proxy"
+   section to county and metro pages: the vacant share of business addresses, its change over a year, and a
+   quarterly trend line. Towns aren't covered: tracts don't line up with town limits, so read the county figure.
+
+The loader needs only three columns, matched in any letter case: `GEOID` (11-digit tract), `AMS_BUS` (business
+addresses) and `BUS_VAC` (vacant business addresses). Areas with fewer than 200 business addresses are left out.
+HUD's terms say the data may not be resold; check them before putting it on a public site.
+
 ## Known gaps
 
 The site's "What this doesn't cover" panel lists the gaps, which come from the data itself:

@@ -58,6 +58,8 @@
       case "thousands": return v >= 1000 ? (v / 1000).toFixed(2) + "M" : n1(v) + "K";
       case "ratio": return v.toFixed(2);
       case "count": return Math.round(v).toLocaleString("en-US");
+      case "year": return String(Math.round(v));
+      case "$/sf": return "$" + Math.round(v).toLocaleString("en-US") + "/sf";
       case "days": return Math.round(v) + " days";
       case "months": return n1(v) + " mo";
       case "thousand sq ft": return v >= 1000 ? (v / 1000).toFixed(2) + "M sf" : Math.round(v).toLocaleString("en-US") + "K sf";
@@ -116,9 +118,14 @@
       out.push(t + ".");
     } else gaps.push("population growth");
     // demand: jobs
-    if (g("job_g1") != null || g("office_jobs_g5") != null) {
+    const jk = g("job_g1") != null ? "job_g1" : g("job_g1_annual") != null ? "job_g1_annual" : null;
+    if (jk || g("office_jobs_g5") != null) {
       const parts = [];
-      if (g("job_g1") != null) parts.push(`Total jobs changed ${p1(g("job_g1"))} in the last 12 months${vs(g("job_g1"), u("job_g1"), 0.3)}`);
+      if (jk) {
+        const per = d.metrics[jk].period.replace(/ \((BLS monthly survey|QCEW)\)/, "");
+        const what = jk === "job_g1" ? `from ${per} (BLS monthly survey)` : `in the latest full year (${per.replace(" annual averages", "")}, QCEW annual averages)`;
+        parts.push(`Total jobs changed ${p1(g(jk))} ${what}${vs(g(jk), u(jk), 0.3)}`);
+      }
       if (g("office_jobs_g5") != null) parts.push(`office-using jobs (finance, professional services, information) ${p1(g("office_jobs_g5"))} since 2019${vs(g("office_jobs_g5"), u("office_jobs_g5"))}`);
       else gaps.push("office-using jobs");
       out.push(parts.join("; ") + ".");
@@ -151,6 +158,65 @@
     if (d.level === "place") out.push("Jobs, unemployment, wages and permits are published for counties and metros, not towns: see the county column.");
     return out.slice(0, 5);
   }
+
+  // ---------- one-line verdict per property type: fixed rules, inputs shown, never a recommendation
+  const VERDICT = {
+    Overview: ["pop_g5", "job_g1|job_g1_annual", "inc_g5_real", "unemp"],
+    Office: ["office_jobs_g5", "qwi_office_hire_rate", "cbp_office_estabs_g5", "cmbs_office_occ"],
+    "Medical office": ["health_jobs_g5", "age65_share", "cbp_med_estabs_g5", "pop_g5"],
+    Retail: ["pop_g5", "inc_g5_real", "hh_g5", "retail_jobs_g5"],
+    Industrial: ["industrial_jobs_g5", "pop_g5", "job_g1|job_g1_annual", "lfpr"],
+    Multifamily: ["zori_g1|al_rent_g1", "rental_vacancy", "hh_g5", "permits_per_new_hh"],
+  };
+  const LENS_BETTER = { age65_share: 1, permits_per_new_hh: -1 }; // what helps this property type, where the general rule is neutral
+  // value of k for a place, else from the next column that has it (towns borrow county figures); returns [value, from, period]
+  function pickVal(d, k, backups) {
+    for (const x of [d, ...(backups || [])]) {
+      if (x && x.level !== "us" && x.metrics[k] && x.metrics[k].value != null) return [x.metrics[k].value, x === d ? "" : short(x), x.metrics[k].period];
+    }
+    return [null, "", ""];
+  }
+  function verdict(d, lensName, backups) {
+    const keys = VERDICT[lensName] || VERDICT.Overview;
+    const ins = [];
+    let up = 0, down = 0, even = 0;
+    for (const alt of keys) {
+      const k = alt.split("|").find((x) => pickVal(d, x, backups)[0] != null);
+      if (!k || !us || !meta.metrics[k]) continue;
+      const [v, from] = pickVal(d, k, backups);
+      const uv = (us.metrics[k] || {}).value;
+      const b = LENS_BETTER[k] ?? meta.metrics[k].better ?? 0;
+      const lab = meta.metrics[k].label.replace(/ \(.*?\)/g, "").replace(/^./, (c) => c.toLowerCase());
+      let mark = "";
+      if (uv != null && b) {
+        const tol = ["%", "pts", "%/yr"].includes(unitOf(k)) ? 0.5 : 0.02 * Math.abs(uv);
+        if (Math.abs(v - uv) > tol) { if ((v - uv) * b > 0) { up++; mark = "better"; } else { down++; mark = "weaker"; } }
+        else { even++; mark = "in line"; }
+      }
+      ins.push(`${lab} ${fmt(k, v)}${uv != null ? " vs " + fmt(k, uv) + " US" : ""}${from ? " (" + from + ")" : ""}${mark ? ", " + mark : ""}`);
+    }
+    let word;
+    if (up + down + even < 2) word = "not enough data for a read";
+    else if (up >= 2 && down === 0) word = "stronger demand than the US";
+    else if (down >= 2 && up === 0) word = "weaker demand than the US";
+    else if (up > down) word = "mixed, leaning stronger than the US";
+    else if (down > up) word = "mixed, leaning weaker than the US";
+    else word = "mixed or in line with the US";
+    return { text: `${lensName === "Overview" ? "Overall" : lensName}: ${word}.`, inputs: ins };
+  }
+  // the figures that matter for the selected property type, as plain sentences (towns borrow county figures, labelled)
+  function lensLines(d, lensName, backups) {
+    const keys = ((meta.lenses || {})[lensName] || {}).key || [];
+    const out = [];
+    for (const k of keys) {
+      if (out.length >= 3) break;
+      const [v, from, per] = pickVal(d, k, backups);
+      if (v == null || !meta.metrics[k]) continue;
+      const uv = us && us.metrics[k] ? us.metrics[k].value : null;
+      out.push(`${meta.metrics[k].label}: ${fmt(k, v)}${uv != null ? " (US " + fmt(k, uv) + ")" : ""}${from ? ", from " + from : ""}, as of ${asOf(per)}.`);
+    }
+    return out;
+  }
   function renderTakeaways() {
     const places = columns.filter((c) => c.level !== "us");
     const box = $("#takeaways");
@@ -158,9 +224,16 @@
     box.hidden = false;
     $("#tk-title").textContent = places.length > 1 ? "Takeaways" : "Takeaways for " + short(places[0]);
     box.classList.toggle("multi", places.length > 1);
-    $("#tk-list").replaceChildren(...places.map((d) => el("div", { class: "tk-one" },
-      places.length > 1 ? el("h3", { text: short(d) }) : null,
-      el("ul", {}, ...takeaways(d).map((t) => el("li", { text: t }))))));
+    $("#tk-list").replaceChildren(...places.map((d) => {
+      const backups = d.level === "place" ? columns.filter((c) => c !== d && c.level !== "us" && c.level !== "place") : [];
+      const vd = verdict(d, lens, backups);
+      const lines = lens === "Overview" ? takeaways(d) : lensLines(d, lens, backups).concat(takeaways(d).slice(0, 2));
+      return el("div", { class: "tk-one" },
+        places.length > 1 ? el("h3", { text: short(d) }) : null,
+        el("p", { class: "verdict" }, el("strong", { text: vd.text }), " ",
+          el("span", { class: "muted small", text: vd.inputs.length ? "Inputs: " + vd.inputs.join("; ") + "." : "" })),
+        el("ul", {}, ...lines.slice(0, 5).map((t) => el("li", { text: t }))));
+    }));
     const down = new Set(meta.down || []);
     for (const c of columns) for (const s of Object.keys(c.failed || {})) down.add(s);
     $("#alert").hidden = !down.size;
@@ -246,6 +319,10 @@
 
   // ---------- header: chips and related places
   function renderHead() {
+    const pd = columns[0];
+    const pb = $("#peers");
+    pb.hidden = !(pd && pd.peers && pd.peers.length && pd.peers.some((id) => !columns.some((c) => c.id === id)));
+    if (!pb.hidden) pb.textContent = `Compare to 3 similar ${PEER_WORD[pd.peer] || "places"}`;
     $("#context").textContent = context;
     const chips = columns.map((c, i) => {
       const x = el("button", { type: "button", class: "x", "aria-label": "Remove " + c.name, text: "×" });
@@ -279,7 +356,7 @@
   // ---------- key numbers
   const KEY = [
     { k: "pop_k", sub: "pop_g5", subl: "over 5 years", series: "Population", label: "Population" },
-    { k: "jobs_k", sub: "job_g1", subl: "jobs, last 12 months", series: "Nonfarm jobs", label: "Nonfarm jobs" },
+    { k: "jobs_k", sub: "job_g1", subl: "last 12 months (monthly survey)", sub2: "job_g1_annual", subl2: "latest full year (QCEW)", series: "Nonfarm jobs", label: "Nonfarm jobs" },
     { k: "office_jobs_g5", sub: "office_jobs_g1", subl: "last year", label: "Office-using job growth since 2019", noUSsub: true },
     { k: "unemp", sub: "unemp_chg", subl: "vs a year earlier", series: "Unemployment rate", label: "Unemployment rate" },
     { k: "med_hhi", sub: "inc_g5_real", subl: "real, about 5 years", label: "Median household income" },
@@ -291,7 +368,10 @@
     if (!name || !doc.series) return null;
     const key = Object.keys(doc.series).find((s) => s.startsWith(name));
     const pts = key ? doc.series[key] : null;
-    return pts && pts.length > 2 ? pts.slice(-24) : null;
+    if (!pts || pts.length < 3) return null;
+    const lastY = +String(pts[pts.length - 1][0]).slice(0, 4);
+    const w = pts.filter((p) => +String(p[0]).slice(0, 4) >= lastY - 10);
+    return w.length > 2 ? w : null;
   }
   function spark(pts) {
     const W = 200, H = 38, P = 3;
@@ -314,15 +394,22 @@
     svg.addEventListener("mouseleave", () => { dot.setAttribute("visibility", "hidden"); hideTip(); });
     return svg;
   }
-  const SERIES_OF = { pop_k: "Population", jobs_k: "Nonfarm jobs", unemp: "Unemployment rate", zori: "zori", zhvi: "zhvi", fmr_2br: "HUD Fair Market Rent", pcpi: "Per-capita personal income" };
-  function lensCards(d, keys) {
+  const SERIES_OF = { pop_k: "Population", pop_g5: "Population", pop_g10: "Population", jobs_k: "Nonfarm jobs", job_g1: "Nonfarm jobs", job_g5: "Nonfarm jobs",
+    job_g10: "Nonfarm jobs", unemp: "Unemployment rate", unemp_chg: "Unemployment rate", zori: "zori", zori_g1: "zori", zhvi: "zhvi", zhvi_g1: "zhvi",
+    fmr_2br: "HUD Fair Market Rent", fmr_g1: "HUD Fair Market Rent", pcpi: "Per-capita personal income", pcpi_g5_real: "Per-capita personal income",
+    hpi_g1: "House price index", hpi_cagr5: "House price index", list_price: "Median listing price", gdp_cagr5: "Real GDP", rf_price: "median sale price" };
+  const sparkCap = (pts) => el("span", { class: "rk", text: `Trend ${String(pts[0][0]).slice(0, 4)} to ${String(pts[pts.length - 1][0]).slice(0, 7)}` });
+  function lensCards(d0, keys, backups) {
     const cards = [];
     for (const k of keys) {
+      let d = d0;
+      if (!(d.metrics[k] && d.metrics[k].value != null)) d = (backups || []).find((x) => x.level !== "us" && x.metrics[k] && x.metrics[k].value != null);
+      if (!d) continue;
       const v = d.metrics[k];
-      if (!v || v.value == null) continue;
       const m = meta.metrics[k];
+      if (!m) continue;
       const card = el("div", { class: "card", title: `${m.label}: ${v.period}. Source: ${v.source}` },
-        el("span", { class: "lbl", text: m.label }),
+        el("span", { class: "lbl", text: m.label + (d !== d0 ? ` (${short(d)})` : "") }),
         el("span", { class: "val", text: fmt(k, v.value) }));
       const uv = us && us.metrics[k];
       if (uv && uv.value != null && d.level !== "us") card.append(el("span", { class: "cmp", text: "US: " + fmt(k, uv.value) }));
@@ -330,7 +417,7 @@
       if (r) card.append(el("span", { class: "rk", text: "Ranks " + r }));
       card.append(el("span", { class: "rk", text: "As of " + asOf(v.period) }));
       const pts = seriesFor(d, SERIES_OF[k]);
-      if (pts) card.append(spark(pts));
+      if (pts) card.append(spark(pts), sparkCap(pts));
       cards.push(card);
     }
     return cards;
@@ -365,7 +452,7 @@
       const keys = lensOn ? meta.lenses[lens].key : KEY_COMPARE;
       $("#key-title").textContent = (lensOn ? `What matters for ${lens.toLowerCase()} in ` : "Key numbers for ") + short(d);
       $("#cards").className = "";
-      const grid = el("div", { class: "cards" }, ...(lensOn ? lensCards(d, meta.lenses[lens].key) : keyCards(d, columns.slice(1))));
+      const grid = el("div", { class: "cards" }, ...(lensOn ? lensCards(d, meta.lenses[lens].key, columns.slice(1)) : keyCards(d, columns.slice(1))));
       $("#cards").replaceChildren(grid,
         el("h2", { class: "h-key", style: "margin-top:22px", text: lensOn ? `Side by side: what matters for ${lens.toLowerCase()}` : "Side by side" }),
         snapshot(keys));
@@ -394,6 +481,7 @@
       const card = el("div", { class: "card", title: `${meta.metrics[spec.k].label}: ${v.period}. Source: ${v.source}` },
         el("span", { class: "lbl", text: spec.label + (from ? ` (${from})` : "") }),
         el("span", { class: "val", text: fmt(spec.k, v.value) }));
+      if (spec.sub2 && !(d.metrics[spec.sub] && d.metrics[spec.sub].value != null) && d.metrics[spec.sub2]) spec = { ...spec, sub: spec.sub2, subl: spec.subl2 };
       const s = spec.sub && d.metrics[spec.sub];
       if (s && s.value != null) {
         const txt = spec.subPlain ? fmt(spec.sub, s.value, { signed: false }) : fmt(spec.sub, s.value, { signed: true });
@@ -409,7 +497,7 @@
       const r = rankText(v, d);
       if (r) card.append(el("span", { class: "rk", text: "Ranks " + r }));
       const pts = seriesFor(d, spec.series);
-      if (pts) card.append(spark(pts));
+      if (pts) card.append(spark(pts), sparkCap(pts));
       cards.push(card);
     }
     return cards;
@@ -487,7 +575,38 @@
           el("thead", {}, el("tr", {}, el("th", { text: "Property" }), el("th", { class: "num", text: "Loan balance" }),
             el("th", { class: "num", text: "Occupancy" }), el("th", { class: "num", text: "Debt coverage" }), el("th", { text: "Payment status" }))),
           el("tbody", {}, ...rows))),
+        ...(lead.metrics.cmbs_dlq != null ? [] : [el("p", { class: "muted small pad", text: "Too few loans here for reliable percentages (fewer than 5 loans or under $25 million), so delinquency, debt coverage and occupancy shares are left out. The loans themselves are listed." })]),
         el("p", { class: "muted small pad", text: "From each trust's latest monthly SEC filing. Only loans sold into CMBS are public; bank, insurance-company and agency loans aren't included. Debt coverage under 1.0x means the property's income doesn't cover its loan payments." }));
+    }
+    // the largest recent sales from the state tax rolls (MD, NJ, DC), under the property records section
+    const prSec = secs.find((x) => /property records/i.test(x.querySelector("h3").textContent));
+    const sl = columns.find((c) => c.sales && c.sales.length);
+    if (prSec && sl) {
+      const rows = sl.sales.map((p) => el("tr", {},
+        el("th", { scope: "row" }, el("span", { text: p.addr || "(no address)" }),
+          el("span", { class: "rk", text: [p.city + ", " + p.st, p.type, p.yr ? "built " + p.yr : ""].filter(Boolean).join(" · ") })),
+        el("td", { text: p.date }),
+        el("td", { class: "num", text: fmt("prop_sales_vol", p.price) }),
+        el("td", { class: "num", text: p.sf ? Math.round(p.sf).toLocaleString("en-US") : "—" }),
+        el("td", { class: "num", text: p.psf ? "$" + p.psf.toLocaleString("en-US") : "—" })));
+      prSec.append(el("h4", { class: "subhead", text: `Largest sales in the last 24 months: ${short(sl)}` }),
+        el("div", { class: "tablewrap" }, el("table", { class: "loans" },
+          el("colgroup", {}, el("col", { class: "c-prop" }), el("col", {}), el("col", {}), el("col", {}), el("col", {})),
+          el("thead", {}, el("tr", {}, el("th", { text: "Property" }), el("th", { text: "Sale date" }), el("th", { class: "num", text: "Price" }),
+            el("th", { class: "num", text: "Building sq ft" }), el("th", { class: "num", text: "Price / sq ft" }))),
+          el("tbody", {}, ...rows))),
+        el("p", { class: "muted small pad", text: "Recorded market sales from the state tax roll (Maryland SDAT, New Jersey MOD-IV, DC Office of Tax and Revenue). A sale of several parcels at one price is shown once. Building size is only on Maryland's roll. Owner names and deeds: SDAT Real Property Search (MD), the county tax board (NJ) or MyTax.DC.gov." }));
+    }
+    const py = columns.find((c) => c.psf_years && Object.keys(c.psf_years).length);
+    if (prSec && py) {
+      const years = [...new Set(Object.values(py.psf_years).flatMap((v) => Object.keys(v)))].sort().slice(-6);
+      const rows = Object.entries(py.psf_years).map(([t, v]) => el("tr", {}, el("th", { scope: "row", text: t }),
+        ...years.map((y) => el("td", { class: "num", title: v[y] ? `${v[y][1]} sales` : "", text: v[y] ? `$${v[y][0]}` : "—" }))));
+      prSec.append(el("h4", { class: "subhead", text: `Median sale price per square foot by year: ${short(py)} (Maryland)` }),
+        el("div", { class: "tablewrap" }, el("table", { class: "loans" },
+          el("thead", {}, el("tr", {}, el("th", { text: "Property type" }), ...years.map((y) => el("th", { class: "num", text: y })))),
+          el("tbody", {}, ...rows))),
+        el("p", { class: "muted small pad", text: "Market sales of buildings of 2,000+ sq ft; a year needs at least 3 sales to show. The tax roll keeps each parcel's latest sale only, so older years undercount properties that have since resold. Hover a figure for the number of sales." }));
     }
     $("#secnav").replaceChildren(...nav);
     $("#sections").replaceChildren(...secs);
@@ -507,7 +626,32 @@
       return b;
     }));
   }
+  // Census (ACS) figures: towns only have the 5-year survey. When a page mixes 1-year and 5-year figures for the same
+  // measure, every column switches to its 5-year figure (published beside the 1-year one) so the comparison is fair.
+  function alignSurveys() {
+    const docs = [...columns, us].filter(Boolean);
+    for (const d of docs) if (d._m1) { d.metrics = d._m1; delete d._m1; }
+    if (docs.length < 2) return;
+    const swap = {};
+    for (const k of Object.keys(meta.metrics)) {
+      if ((meta.metrics[k] || {}).step !== "ACS") continue;
+      const kinds = new Set(docs.map((d) => d.metrics[k] && d.metrics[k].value != null ? (/5-year/.test(d.metrics[k].period) ? 5 : 1) : 0).filter(Boolean));
+      if (kinds.size > 1) swap[k] = true;
+    }
+    if (!Object.keys(swap).length) return;
+    for (const d of docs) {
+      const m = { ...d.metrics };
+      for (const k of Object.keys(swap)) {
+        const v5 = d.acs5 && d.acs5[k];
+        if (v5) m[k] = { ...(d.metrics[k] || {}), value: v5.value, period: v5.period, rank: undefined, of: undefined };
+        else if (m[k] && !/5-year/.test(m[k].period || "")) delete m[k];
+      }
+      d._m1 = d.metrics;
+      d.metrics = m;
+    }
+  }
   function render() {
+    alignSurveys();
     $("#home").hidden = columns.length > 0;
     $("#result").hidden = columns.length === 0;
     document.title = columns.length ? short(columns[0]) + " · Market lookup" : "Market lookup";
@@ -528,6 +672,10 @@
     try { localStorage.setItem("showsrc", e.target.checked ? "1" : ""); } catch (_) {}
   });
   $("#print").addEventListener("click", () => window.print());
+  $("#peers").addEventListener("click", () => {
+    const d = columns[0];
+    if (d && d.peers && d.peers.length) addIds(d.peers);
+  });
   $("#copy").addEventListener("click", async (e) => {
     try { await navigator.clipboard.writeText(location.href); e.target.textContent = "Copied"; } catch (_) { e.target.textContent = "Copy failed"; }
     setTimeout(() => (e.target.textContent = "Copy link"), 1500);
@@ -541,6 +689,9 @@
     }
     for (const c of columns) for (const p of c.cmbs || []) {
       rows.push([c.name, "cmbs_loan", `CMBS loan: ${p.name} (${p.city}, ${p.type})`, p.bal, "$", `occupancy ${p.occ ?? "n/a"}%, DSCR ${p.dscr ?? "n/a"}, ${p.status}`, p.trust, p.url, ""]);
+    }
+    for (const c of columns) for (const p of c.sales || []) {
+      rows.push([c.name, "property_sale", `Sale: ${p.addr} (${p.city}, ${p.st}; ${p.type})`, p.price, "$", p.date, "State tax roll", p.url, p.sf ? `${p.sf} sq ft, $${p.psf ?? "n/a"}/sf` : ""]);
     }
     const csv = rows.map((r) => r.map((x) => `"${String(x ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
     const a = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: "market_lookup_" + columns.map((c) => c.id).join("_") + ".csv" });

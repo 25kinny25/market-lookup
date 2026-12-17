@@ -40,8 +40,10 @@ REDFIN_COLS = {  # our key: Redfin column (non-seasonally-adjusted rows)
     "price": "MEDIAN SALE PRICE NSA ($)", "price_yoy": "MEDIAN SALE PRICE NSA YOY (%)",
     "dom": "MEDIAN DAYS ON MARKET (DAYS)", "supply": "MONTHS OF SUPPLY",
     "stl": "AVERAGE SALE TO LIST RATIO (%)", "inv_yoy": "INVENTORY YOY (%)",
-    "sold_yoy": "HOMES SOLD YOY (%)",
+    "sold_yoy": "HOMES SOLD YOY (%)", "sold": "HOMES SOLD NSA",
 }
+REDFIN_SOLD_ALT = ("HOMES SOLD", "HOMES SOLD NSA (#)")
+MIN_REDFIN_SALES = 20  # fewer homes sold in the month: medians, ratios and year-over-year changes are noise
 
 METRICS = {
     "zhvi": ("Typical home value (Zillow Home Value Index)", "$", "Zillow Research (ZHVI)", ZILLOW_PAGE),
@@ -213,6 +215,8 @@ class Redfin:
                 else:
                     key = "us"
                 vals = {k: M.num(row.get(c)) for k, c in REDFIN_COLS.items()}
+                if vals["sold"] is None:
+                    vals["sold"] = next((M.num(row.get(c)) for c in REDFIN_SOLD_ALT if row.get(c) not in (None, "")), None)
                 out.setdefault(key, {})[row.get("PERIOD BEGIN", "")] = vals
             M.log(f"Redfin {level}: {len(out)} areas")
         self.data[level] = out
@@ -227,12 +231,17 @@ class Redfin:
         last = max(rows)
         v = rows[last]
         per = last[:7]
-        add("rf_price", v["price"], per, REDFIN_PAGE)
-        add("rf_price_g1", v["price_yoy"], f"{per}, 12 months", REDFIN_PAGE)
-        add("rf_sold_g1", v["sold_yoy"], f"{per}, 12 months", REDFIN_PAGE)
-        add("rf_dom", v["dom"], per, REDFIN_PAGE)
+        thin = v.get("sold") is not None and v["sold"] < MIN_REDFIN_SALES and geo.level != "us"
+        if thin:
+            M.log(f"{geo.label}: Redfin: only {v['sold']:.0f} homes sold in {per}; price, days-on-market and sale-to-list "
+                  f"figures left out (fewer than {MIN_REDFIN_SALES})")
+        else:
+            add("rf_price", v["price"], per, REDFIN_PAGE)
+            add("rf_price_g1", v["price_yoy"], f"{per}, 12 months", REDFIN_PAGE)
+            add("rf_sold_g1", v["sold_yoy"], f"{per}, 12 months", REDFIN_PAGE)
+            add("rf_dom", v["dom"], per, REDFIN_PAGE)
+            add("rf_sale_to_list", v["stl"], per, REDFIN_PAGE)
         add("rf_supply", v["supply"], per, REDFIN_PAGE)
-        add("rf_sale_to_list", v["stl"], per, REDFIN_PAGE)
         add("rf_inventory_g1", v["inv_yoy"], f"{per}, 12 months", REDFIN_PAGE)
         M.ts_add(geo, "median sale price (Redfin)", [(p, rows[p]["price"]) for p in sorted(rows)[-72:]], "Redfin Data Center")
 
@@ -434,7 +443,7 @@ class FederalLeases:
         add("fed_leases", len(recs), per, self.url or page)
         add("fed_lease_ksf", total / 1000, per, self.url or page)
         add("fed_lease_exp24_ksf", soon / 1000, f"{per}, expiring by {cutoff}", self.url or page)
-        if total:
+        if total and len(recs) >= 5:  # a share of one or two leases is all-or-nothing, not a trend
             add("fed_lease_exp24_share", soon / total * 100, f"{per}, expiring by {cutoff}", self.url or page)
 
 

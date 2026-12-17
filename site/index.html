@@ -51,6 +51,7 @@
         </div>
         <div class="tools">
           <label class="toggle"><input type="checkbox" id="showsrc"> Show sources</label>
+          <button id="peers" type="button" hidden title="Adds three similar places: closest population and office-job share, same region preferred">Compare to peers</button>
           <button id="copy" type="button">Copy link</button>
           <button id="csv" type="button">Download CSV</button>
           <button id="print" type="button">Print / PDF</button>
@@ -65,7 +66,7 @@
       <section class="takeaways" id="takeaways" hidden>
         <h2 id="tk-title">Takeaways</h2>
         <div id="tk-list"></div>
-        <p class="muted small">Written automatically from the figures below by fixed rules; nothing is added that isn't in the data.</p>
+        <p class="muted small">Rule-based summary, not a recommendation: written by fixed rules from the figures below, and nothing is added that isn't in the data. The verdict counts how many of its inputs beat the US (by more than 0.5 points for rates).</p>
       </section>
 
       <div class="lensbar">
@@ -94,7 +95,7 @@
       <summary>How to read the numbers</summary>
       <ul>
         <li><strong>Blue ▲ / orange ▼</strong>: blue is better than the US for a landlord's demand case (faster growth, lower unemployment), orange is weaker. The arrow shows above or below the US. Prices, rents and sizes aren't colored, because higher isn't simply better.</li>
-        <li><strong>Rank</strong> compares the figure with every other town, county, metro or micro area in the US. 1st is the highest value, whether high is good or bad.</li>
+        <li><strong>Rank</strong> compares the figure with every other town, county, metro or micro area in the US. 1st is always the best (for unemployment or vacancy, the lowest). Figures where higher is neither better nor worse, such as prices, sizes and industry concentration, are not ranked or colored.</li>
         <li><strong>As of</strong> is the period a figure covers. Government data lags: annual Census and industry job counts are usually 9 to 18 months old, monthly jobs and rents 1 to 3 months.</li>
         <li><strong>"—"</strong> means the source doesn't publish that figure for this place. Towns get no job, unemployment or wage figures, so read those from the county. <strong>"Source failed"</strong> means the source didn't respond at the last refresh.</li>
         <li><strong>Takeaways</strong> are written by fixed rules from the figures on the page and never add anything that isn't in the data.</li>

@@ -39,14 +39,16 @@ import market_pull as M  # noqa: E402  (shared helpers, metric definitions and p
 import market_sources as S  # noqa: E402  (Zillow, Redfin, Apartment List)
 import more_sources as X  # noqa: E402  (BDS, CBP, QWI, IRS, USAspending, FEMA)
 import cmbs as C  # noqa: E402  (securitized commercial loans from SEC EDGAR)
+import parcels as PR  # noqa: E402  (MD, NJ and DC tax rolls)
+import hud_usps as HU  # noqa: E402  (business address vacancy, hand-downloaded)
 
 SITE = HERE.parent / "site"
 DATA = SITE / "data"
 
 SECTIONS = [  # how the website groups the metrics: demand, supply, pricing, risk
     ("Demand: people and households", ["pop_k", "pop_g1", "pop_g5", "pop_g10", "net_mig_per1k", "intl_mig_per1k",
-                                       "households_k", "hh_g5", "median_age", "age65_share", "ba_share", "ba_share_chg"]),
-    ("Demand: jobs", ["jobs_k", "job_g1", "job_g5", "job_g10", "office_jobs_share", "office_jobs_g1", "office_jobs_g5",
+                                       "households_k", "hh_g5", "median_age", "age65_share", "age65_g5", "ba_share", "ba_share_chg"]),
+    ("Demand: jobs", ["jobs_k", "job_g1", "job_g1_annual", "job_g5", "job_g10", "office_jobs_share", "office_jobs_g1", "office_jobs_g5",
                       "office_jobs_g10", "health_jobs_g1", "health_jobs_g5", "health_jobs_g10", "retail_jobs_g5",
                       "industrial_jobs_g5", "leisure_jobs_g5", "estabs_g5", "lfpr", "wfh_share", "gdp_cagr5"]),
     ("Demand: income", ["med_hhi", "inc_g5_real", "pcpi", "pcpi_g5", "pcpi_g5_real", "pcpi_g10", "avg_pay", "avg_pay_g5_real"]),
@@ -64,21 +66,22 @@ SECTIONS = [  # how the website groups the metrics: demand, supply, pricing, ris
     ("Rates and inflation (US)", ["mortgage30", "mortgage30_chg", "treasury10", "cpi_g1"]),
 ]
 
-LENSES = {  # property type -> the key numbers to lead with, and the sections to show first
-    "Office": {"key": ["office_jobs_g5", "office_jobs_g10", "office_jobs_share", "job_g1", "job_g10", "unemp",
-                       "ba_share", "wfh_share", "fed_jobs_share", "fed_lease_ksf", "fed_lease_exp24_share", "top_lq", "qwi_office_hire_rate", "cbp_office_estabs_g5", "fed_contracts_pc"],
+LENSES = {  # property type -> the key numbers to lead with (most important first), and the sections to show first
+    "Office": {"key": ["office_jobs_g5", "qwi_office_hire_rate", "cbp_office_estabs_g5", "fed_contracts_pc", "wfh_share",
+                       "office_jobs_g1", "office_jobs_share", "job_g1", "job_g1_annual", "unemp", "fed_jobs_share",
+                       "fed_lease_ksf", "fed_lease_exp24_share", "ba_share", "top_lq"],
                "sections": ["Demand: jobs", "Risk", "Federal government leases (GSA)", "Demand: income"]},
-    "Medical office": {"key": ["health_jobs_g5", "health_jobs_g10", "age65_share", "pop_g5", "pop_g10", "net_mig_per1k",
-                               "med_hhi", "pcpi_g5_real", "job_g1", "unemp", "fed_lease_ksf", "hh_g5", "cbp_med_per10k", "cbp_med_estabs_g5"],
+    "Medical office": {"key": ["age65_share", "age65_g5", "health_jobs_g5", "cbp_med_per10k", "cbp_med_estabs_g5", "health_jobs_g1",
+                               "pop_g5", "net_mig_per1k", "med_hhi", "pcpi_g5_real", "hh_g5"],
                        "sections": ["Demand: people and households", "Demand: jobs", "Demand: income"]},
-    "Retail": {"key": ["med_hhi", "inc_g5_real", "pcpi_g5_real", "pop_g5", "pop_g10", "hh_g5", "households_k",
-                       "retail_jobs_g5", "job_g1", "unemp", "permits_g5", "rpp_all", "irs_in_agi", "irs_net_agi", "bds_net_rate"],
-               "sections": ["Demand: income", "Demand: people and households", "Supply: housing construction"]},
-    "Industrial": {"key": ["industrial_jobs_g5", "job_g1", "job_g10", "unemp", "pop_g5", "gdp_cagr5", "estabs_g5",
-                           "avg_pay", "lfpr", "top_lq", "net_mig_per1k", "permits_g5", "bds_net_rate", "nri_eal_rate"],
-                   "sections": ["Demand: jobs", "Risk", "Demand: people and households"]},
-    "Multifamily": {"key": ["zori", "zori_g1", "al_vacancy", "rental_vacancy", "renter_share", "rent_to_income",
-                            "permits_units", "permits_mf_share", "permits_per_new_hh", "hh_g5", "job_g1", "med_hhi", "irs_net_agi", "qwi_hire_rate"],
+    "Retail": {"key": ["pop_g5", "inc_g5_real", "retail_jobs_g5", "hh_g5", "med_hhi", "pcpi_g5_real", "households_k",
+                       "net_mig_per1k", "irs_in_agi", "irs_net_agi", "job_g1", "job_g1_annual", "unemp", "rpp_all"],
+               "sections": ["Demand: people and households", "Demand: income", "Demand: jobs"]},
+    "Industrial": {"key": ["industrial_jobs_g5", "pop_g5", "lfpr", "job_g1", "job_g1_annual", "unemp", "gdp_cagr5", "estabs_g5",
+                           "avg_pay", "net_mig_per1k", "bds_net_rate", "nri_eal_rate"],
+                   "sections": ["Demand: jobs", "Demand: people and households", "Risk"]},
+    "Multifamily": {"key": ["zori_g1", "al_rent_g1", "al_vacancy", "rental_vacancy", "permits_per_new_hh", "renter_share",
+                            "zori", "hh_g5", "rent_to_income", "permits_units", "permits_mf_share", "job_g1", "job_g1_annual", "med_hhi"],
                     "sections": ["Pricing: rents", "Supply: housing construction", "Demand: people and households"]},
 }
 
@@ -94,7 +97,9 @@ BLIND_SPOTS = [  # what free data can't tell you, and where a user would get it
      "where": "Broker reports, county planning and permit portals (Baltimore County Permits and Development "
               "Management), Dodge Construction Network or CoStar"},
     {"item": "Building-level data: ownership, assessed value, sale history and deeds",
-     "where": "County assessor records; in Maryland, SDAT Real Property Search and MD iMAP parcel data (free)"},
+     "where": "Maryland, New Jersey and DC property counts, sales and (MD) price per square foot are included above from "
+              "their tax rolls. Owner names and deeds: SDAT Real Property Search (MD), NJ county tax boards, DC MyTax; "
+              "other states: the county assessor's website"},
     {"item": "Tenant names, lease expirations and occupancy by building",
      "where": "CoStar or Reonomy, building owners and local brokers. GSA's federal leases are the only free tenant list "
               "and are included above"},
@@ -102,7 +107,8 @@ BLIND_SPOTS = [  # what free data can't tell you, and where a user would get it
      "where": "Placer.ai Office Index (free monthly article after free sign-up, large metros only) and the Kastle Back to "
               "Work Barometer (10 large metros; for Baltimore use Washington, DC as the nearest proxy)"},
     {"item": "Business-address vacancy by census tract (the closest free proxy for commercial vacancy)",
-     "where": "HUD-USPS vacancy data, free with a HUD USER account approved for it (not yet included here)"},
+     "where": "HUD-USPS vacancy data, free with a HUD USER account. The tool shows it for counties and metros once the "
+              "quarterly tract files are added to pipeline/hud_usps/ (steps in the README); it isn't published for towns"},
     {"item": "Loan performance and distress: occupancy, NOI, DSCR and watchlists on securitized loans",
      "where": "Securitized (CMBS) loans are included above from SEC EDGAR. Bank, life-company and agency loans aren't "
               "public; Trepp and MSCI cover more (paid), including servicer watchlists"},
@@ -113,12 +119,12 @@ BLIND_SPOTS = [  # what free data can't tell you, and where a user would get it
 
 def step_of(source):
     """Which build step produces a metric, from its source name (matches the step names in main)."""
-    for key, step in (("Population Estimates", "population"), ("ACS", "ACS"), ("QCEW", "QCEW"), ("Current Employment", "BLS"),
+    for key, step in (("HUD-USPS", "HUD-USPS"), ("Population Estimates", "population"), ("ACS", "ACS"), ("QCEW", "QCEW"), ("Current Employment", "BLS"),
                       ("Unemployment", "BLS"), ("Consumer Price", "BLS"), ("Building Permits", "permits"), ("HUD", "HUD"),
                       ("BEA Regional (", "BEA"), ("GDP by county", "BEA"), ("via FRED", "FRED"), ("Zillow", "Zillow"),
                       ("Redfin", "Redfin"), ("Apartment List", "Apartment List"), ("GSA", "GSA"),
                       ("Business Dynamics", "BDS"), ("County Business Patterns", "CBP"), ("Workforce Indicators", "QWI"),
-                      ("IRS SOI", "IRS"), ("USAspending", "USAspending"), ("FEMA", "FEMA"), ("SEC EDGAR", "CMBS")):
+                      ("IRS SOI", "IRS"), ("USAspending", "USAspending"), ("FEMA", "FEMA"), ("SEC EDGAR", "CMBS"), ("State tax rolls", "property records")):
         if key in source:
             return step
     return ""
@@ -126,13 +132,16 @@ def step_of(source):
 
 # +1: higher is better for a landlord/investor's demand case; -1: lower is better; 0: depends (prices, rents, sizes)
 BETTER = {k: 1 for k in ("pop_g1", "pop_g5", "pop_g10", "pop_cagr5", "pop_accel", "net_mig_per1k", "intl_mig_per1k", "hh_g5",
-                         "ba_share", "ba_share_chg", "job_g1", "job_g5", "job_g10", "job_cagr", "job_accel", "job_g1_prior",
+                         "ba_share", "ba_share_chg", "job_g1", "job_g1_annual", "job_g5", "age65_g5", "job_g10", "job_cagr", "job_accel", "job_g1_prior",
                          "office_jobs_g1", "office_jobs_g5", "office_jobs_g10", "health_jobs_g1", "health_jobs_g5",
                          "health_jobs_g10", "retail_jobs_g5", "industrial_jobs_g5", "leisure_jobs_g5", "estabs_g5", "lfpr",
                          "gdp_cagr5", "med_hhi", "inc_g5_real", "pcpi", "pcpi_g5", "pcpi_g5_real", "pcpi_g10", "avg_pay",
                          "avg_pay_g5_real")}
-BETTER.update({k: -1 for k in ("unemp", "unemp_chg", "top_lq", "fed_lq", "fed_jobs_share", "rent_to_income",
-                               "fed_lease_exp24_share")})
+BETTER.update({k: -1 for k in ("unemp", "unemp_chg", "fed_jobs_share", "rent_to_income", "fed_lease_exp24_share",
+                               "rental_vacancy", "al_vacancy", "al_vacancy_chg")})
+# rent growth is an owner's revenue growth; price levels, sizes, supply and concentration (location quotients) are context
+BETTER.update({k: 1 for k in ("zori_g1", "zori_cagr5", "al_rent_g1", "rent_g5_real", "fmr_g1", "fmr_cagr5")})
+# Only metrics with a direction are ranked, and rank 1 is always the best (see the ranking step in main)
 
 
 def loc_id(geo):
@@ -302,7 +311,7 @@ class BulkACS(M.ACS):
 
     def get(self, geo, year):
         # towns: the 5-year survey only, so every town (and its change over time) uses the same survey
-        for survey in (("acs5",) if geo.level == "place" else ("acs1", "acs5")):
+        for survey in (("acs5",) if geo.level == "place" else (self.force,) if getattr(self, "force", None) else ("acs1", "acs5")):
             data, u = self.load(year, survey, geo.level)
             rec = data.get(geo.code)
             if rec and (self.clean(rec.get("B19013_001E")) or 0) > 0:
@@ -330,7 +339,7 @@ class BulkACS(M.ACS):
     def education(self, geo, year, prefer=None):
         order = sorted(self.EDU, key=lambda e: e[0] != prefer)
         for label, nums_, den, sub in order:
-            for survey in (("acs5",) if geo.level == "place" else ("acs1", "acs5")):
+            for survey in (("acs5",) if geo.level == "place" else (self.force,) if getattr(self, "force", None) else ("acs1", "acs5")):
                 key = (year, survey, geo.level, label)
                 vars_ = nums_ + ([den] if den else [])
                 if key not in self.edu_store:
@@ -624,7 +633,77 @@ class CityZillow:
 ACS_SRC = ("Census American Community Survey 5-year", "https://www.census.gov/programs-surveys/acs")
 
 
-def build_towns(acs, cpi, cm, places, built_ids, rank_pool, peers, pop_vintage):
+REGION = {}  # state -> Census region
+for _r, _sts in (("Northeast", "CT ME MA NH RI VT NJ NY PA"), ("Midwest", "IL IN MI OH WI IA KS MN MO NE ND SD"),
+                 ("South", "DE DC FL GA MD NC SC VA WV AL KY MS TN AR LA OK TX"),
+                 ("West", "AZ CO ID MT NV NM UT WY AK CA HI OR WA")):
+    for _s in _sts.split():
+        REGION[_s] = _r
+
+
+def add_peers(rank_pool, peers):
+    """Three similar places for each page, from the same kind of place: closest population (on a log scale), then
+    the closest office-using share of jobs, preferring the same Census region. Rules only; stored as doc["peers"]."""
+    import math
+    pop = {lid: v for (peer, k), vals in rank_pool.items() if k == "pop_k" for v, lid in vals}
+    office = {lid: v for (peer, k), vals in rank_pool.items() if k == "office_jobs_share" for v, lid in vals}
+    groups = {}
+    for lid, peer in peers.items():
+        if peer in ("metro", "micro", "county", "place") and pop.get(lid):
+            groups.setdefault(peer, []).append(lid)
+    state = {}
+    for lid in pop:
+        f = DATA / "loc" / f"{lid}.json"
+        if f.exists():
+            nm = json.loads(f.read_text(encoding="utf-8")).get("name", "")
+            m = re.search(r", ([A-Z]{2})", nm)
+            state[lid] = m.group(1) if m else ""
+    n = 0
+    for peer, ids in groups.items():
+        ids.sort(key=lambda x: pop[x])
+        for i, lid in enumerate(ids):
+            near = ids[max(0, i - 150): i + 151]  # only places of broadly similar size can be the closest
+            p0, o0, r0 = pop[lid], office.get(lid), REGION.get(state.get(lid, ""))
+
+            def score(x):
+                sc = abs(math.log(pop[x] / p0))
+                if o0 is not None and office.get(x) is not None:
+                    sc += abs(office[x] - o0) / 20
+                if REGION.get(state.get(x, "")) != r0:
+                    sc += 0.5
+                return sc
+            best = sorted((x for x in near if x != lid), key=score)[:3]
+            f = DATA / "loc" / f"{lid}.json"
+            doc = json.loads(f.read_text(encoding="utf-8"))
+            doc["peers"] = best
+            f.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
+            n += 1
+    M.log(f"Peers: similar places found for {n} pages (same kind of place, closest population and office-job share, same region preferred)")
+
+
+def acs5_pass(acs, g, cpi):
+    """The same Census figures from the 5-year survey, kept beside the 1-year ones. Towns only have the 5-year
+    survey, so when a town sits next to its county, metro or the US the site shows every column from the 5-year
+    survey instead of mixing the two."""
+    if g.level == "place":
+        return None
+    saved = {k: getattr(g, k) for k in ("acs_pop", "hh_added") if hasattr(g, k)}
+    out = {}
+
+    def add5(metric, value, period, url):
+        if value is not None and metric in M.METRICS:
+            out[metric] = {"value": round(value, 3), "period": period}
+    acs.force = "acs5"
+    try:
+        acs.metrics(g, add5, cpi)
+    finally:
+        acs.force = None
+        for k, v in saved.items():
+            setattr(g, k, v)
+    return out or None
+
+
+def build_towns(acs, cpi, cm, pr, places, built_ids, rank_pool, peers, pop_vintage):
     """A page for every town or census-designated place with at least TOWN_MIN_POP people (ACS 5-year), with its
     own Census figures, population estimates (incorporated towns), Zillow values and rents, and CMBS loans; the
     county and metro it sits in supply what isn't published for towns (jobs, unemployment, wages)."""
@@ -712,6 +791,12 @@ def build_towns(acs, cpi, cm, places, built_ids, rank_pool, peers, pop_vintage):
         cm_list = None
         if cm and cm.props:
             cm_list = cm.town(name.split(" (")[0], code[:2], add)
+        sl = None
+        if pr and pr.recs:
+            try:
+                sl = pr.town(name.split(" (")[0], code[:2], add)
+            except Exception as e:  # noqa: BLE001
+                M.log(f"{name}: property records failed: {e}")
         seen = {}
         for r in records:
             seen[r["metric"]] = r
@@ -719,6 +804,8 @@ def build_towns(acs, cpi, cm, places, built_ids, rank_pool, peers, pop_vintage):
         doc["peer"], doc["failed"], doc["notes"] = "place", {}, []
         if cm_list:
             doc["cmbs"] = cm_list
+        if sl:
+            doc["sales"], doc["psf_years"] = sl["sales"], sl["psf_years"]
         peers[doc["id"]] = "place"
         for k, v in doc["metrics"].items():
             if isinstance(v.get("value"), (int, float)):
@@ -826,9 +913,36 @@ def main():
         C.register()
         SECTIONS.insert(next(i for i, (n, _) in enumerate(SECTIONS) if n.startswith("Federal")), (C.SECTION[0], list(C.SECTION[1])))
         BETTER.update(C.BETTER)
-        LENSES["Office"]["key"] += ["cmbs_office_occ", "cmbs_dlq"]
+        LENSES["Office"]["key"].insert(4, "cmbs_office_occ")
+        LENSES["Office"]["key"].append("cmbs_dlq")
         LENSES["Office"]["sections"].insert(1, C.SECTION[0])
         LENSES["Retail"]["key"] += ["cmbs_retail_occ"]
+
+    hu = HU.HudUsps()
+    if hu.q:
+        HU.register()
+        SECTIONS.insert(next(i for i, (n, _) in enumerate(SECTIONS) if n.startswith("Federal")), (HU.SECTION[0], list(HU.SECTION[1])))
+        BETTER.update(HU.BETTER)
+        LENSES["Office"]["key"].insert(1, "bus_vac_rate")
+        LENSES["Retail"]["key"].insert(1, "bus_vac_rate")
+        LENSES["Office"]["sections"].insert(1, HU.SECTION[0])
+
+    print("Reading MD, NJ and DC property tax rolls...", flush=True)
+    try:
+        pr = PR.Parcels()
+    except Exception as e:  # noqa: BLE001
+        M.log(f"Property records: failed to load ({e})")
+        pr = None
+    if pr and pr.recs:
+        PR.register()
+        SECTIONS.insert(next(i for i, (n, _) in enumerate(SECTIONS) if n.startswith("Federal")), (PR.SECTION[0], list(PR.SECTION[1])))
+        BETTER.update(PR.BETTER)
+        LENSES["Office"]["key"][6:6] = ["prop_office_psf", "prop_office_sf"]
+        LENSES["Office"]["sections"].insert(1, PR.SECTION[0])
+        LENSES["Medical office"]["key"] += ["prop_medical_n"]
+        LENSES["Retail"]["key"] += ["prop_retail_sf"]
+        LENSES["Industrial"]["key"][4:4] = ["prop_ind_psf", "prop_ind_sf"]
+        LENSES["Industrial"]["sections"].insert(1, PR.SECTION[0])
 
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / "loc").mkdir(exist_ok=True)
@@ -861,8 +975,11 @@ def main():
                          ("BEA", lambda: M.bea_metrics(g, add)),
                          ("Zillow, Redfin and Apartment List", lambda: company and company(g, add)),
                          ("CMBS", lambda: cm and cm.props and holder.__setitem__("cmbs", cm.metrics(g, add))),
+                         ("HUD-USPS", lambda: hu.q and hu.metrics(g, add)),
+                         ("property records", lambda: pr and pr.recs and holder.__setitem__("sales", pr.metrics(g, add))),
                          ("more", lambda: X.metrics(more, g, add, next((r["value"] for r in records
-                                                                      if r["metric"] == "pop_k"), None)))):
+                                                                      if r["metric"] == "pop_k"), None))),
+                         ("ACS 5-year", lambda: holder.__setitem__("acs5", acs5_pass(acs, g, cpi)))):
             try:
                 fn()
             except Exception as e:
@@ -883,6 +1000,10 @@ def main():
         doc["failed"] = failed
         if holder.get("cmbs"):
             doc["cmbs"] = holder["cmbs"]
+        if holder.get("acs5"):
+            doc["acs5"] = holder["acs5"]
+        if holder.get("sales"):
+            doc["sales"], doc["psf_years"] = holder["sales"]["sales"], holder["sales"]["psf_years"]
         steps_with_data.update(step_of(r["source"]) for r in seen.values() if r["value"] is not None)
         log_mark = len(M.LOG)
         peer = "us" if g.level == "us" else ("micro" if getattr(g, "micro", False) else "metro") if g.level == "cbsa" else "county"
@@ -904,17 +1025,18 @@ def main():
     places = places_index(county_to_cbsa, {}, county_names)
     known = set(names)
     try:
-        towns = build_towns(acs, cpi, cm, places, known, rank_pool, peers, pop.vintage)
+        towns = build_towns(acs, cpi, cm, pr, places, known, rank_pool, peers, pop.vintage)
     except Exception as e:  # noqa: BLE001  towns are extra: never lose the rest of the build over them
         M.log(f"Towns: failed ({e}); town pages skipped")
         towns = {}
 
     print("Ranking every figure against its peers...", flush=True)
-    ranks = {}  # id -> {metric: [rank, of]}  (1 = highest value)
+    ranks = {}  # id -> {metric: [rank, of]}  (1 = best: highest where higher is better, lowest where lower is better)
     for (peer, k), vals in rank_pool.items():
-        if len(vals) < 5:
+        b = BETTER.get(k, 0)
+        if len(vals) < 5 or not b:  # neutral metrics (sizes, prices, supply, concentration) get no rank
             continue
-        vals.sort(key=lambda x: -x[0])
+        vals.sort(key=lambda x: -x[0] * b)
         n, prev, r = len(vals), None, 0
         for pos, (v, lid) in enumerate(vals, 1):
             if v != prev:
@@ -927,6 +1049,12 @@ def main():
         for k, (r, n) in rk.items():
             doc["metrics"][k]["rank"], doc["metrics"][k]["of"] = r, n
         f.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
+
+    print("Finding similar places for 'Compare to peers'...", flush=True)
+    try:
+        add_peers(rank_pool, peers)
+    except Exception as e:  # noqa: BLE001
+        M.log(f"Peers: failed ({e})")
 
     print("Building town lookup...", flush=True)
     county_entry_names = {e["name"].lower() for e in search if e["type"] == "county"}
