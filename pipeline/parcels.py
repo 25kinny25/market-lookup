@@ -234,7 +234,9 @@ class Parcels:
             types[st] = types.get(st, 0) + 1
             sale = _ymd(r.get("SALEDATE"))
             price = _num(r.get("SALEPRICE"))
-            ok = (not st or "MARKET" in st.upper() or st.upper().startswith("A")) and price and price >= MIN_SALE
+            # DC labels sales "Improved" or "Vacant" (the lot), not market vs non-market: keep both, and rely on the
+            # $250k floor to drop nominal transfers
+            ok = price and price >= MIN_SALE
             self._add("11001", {
                 "st": "DC", "id": r.get("SSL"), "type": t, "addr": (r.get("PREMISEADD") or "").strip().title(),
                 "city": "washington", "sf": None, "yr": None, "value": _num(r.get("ASSESSMENT")),
@@ -334,7 +336,8 @@ class Parcels:
                     continue
                 t = _short_type(types.pop())
                 by.setdefault(t, {}).setdefault(d["sale"][:4], []).append(d["price"] / d["sf"])
-            psf_years = {t: {y: [round(statistics.median(v)), len(v)] for y, v in sorted(ys.items()) if len(v) >= 3}
+            first = str(e.year - 9)
+            psf_years = {t: {y: [round(statistics.median(v)), len(v)] for y, v in sorted(ys.items()) if len(v) >= 3 and y >= first}
                          for t, ys in by.items()}
             psf_years = {t: v for t, v in psf_years.items() if v}
             return {"sales": out, "psf_years": psf_years, "through": e.isoformat()}
