@@ -692,20 +692,51 @@
     setTimeout(() => (e.target.textContent = "Copy link"), 1500);
   });
   $("#csv").addEventListener("click", () => {
+    // Excel-friendly layout: one row per measure in page order, each place's number and its "As of" side by side,
+    // numbers rounded but kept numeric (no $ or % signs inside cells) so they sort and chart in Excel
     const cols = [...columns, us].filter(Boolean);
-    const rows = [["location", "metric", "label", "value", "unit", "period", "source", "source_page", "request"]];
-    for (const c of cols) for (const [k, v] of Object.entries(c.metrics)) {
-      const m = meta.metrics[k] || {};
-      rows.push([c.name, k, m.label, v.value, m.unit, v.period, v.source, v.page, v.request]);
+    const DEC = { ratio: 2, $: 0, "$/month": 0, "$/sf": 0, count: 0, year: 0, days: 0, "thousand sq ft": 0 };
+    const UNIT = { "%": "percent", "%/yr": "percent per year", pts: "percentage points", $: "dollars", "$/month": "dollars per month",
+      thousands: "thousands", ratio: "ratio", count: "count", year: "year", "$/sf": "dollars per sq ft", days: "days", months: "months",
+      "thousand sq ft": "thousand sq ft" };
+    const num = (k, v) => {
+      if (v == null || Number.isNaN(v)) return "";
+      const d = DEC[(meta.metrics[k] || {}).unit] ?? 1;
+      return Number(v.toFixed(d));
+    };
+    const rows = [["Market lookup export"], ["Places: " + cols.map(short).join("; ")],
+      [`Data refreshed ${meta.built} UTC. Exported ${new Date().toISOString().slice(0, 10)}.`], [location.href], []];
+    rows.push(["Section", "Measure", "Unit", ...cols.flatMap((c) => [short(c), short(c) + ": as of"]), "Source", "Source link"]);
+    const done = new Set();
+    const order = (meta.sections || []).map((sec) => [sec[0] ?? sec.name, sec[1] ?? sec.keys]);
+    const rest = Object.keys(meta.metrics).filter((k) => !order.some(([, ks]) => (ks || []).includes(k)));
+    for (const [secName, keys] of [...order, ["Other", rest]]) {
+      for (const k of keys || []) {
+        if (done.has(k) || !cols.some((c) => c.metrics[k] && c.metrics[k].value != null)) continue;
+        done.add(k);
+        const m = meta.metrics[k] || {};
+        const first = cols.map((c) => c.metrics[k]).find((v) => v && v.value != null) || {};
+        rows.push([secName, m.label || k, UNIT[m.unit] || m.unit || "",
+          ...cols.flatMap((c) => { const v = c.metrics[k]; return v && v.value != null ? [num(k, v.value), v.period || ""] : ["", ""]; }),
+          first.source || m.source || "", first.page || ""]);
+      }
     }
-    for (const c of columns) for (const p of c.cmbs || []) {
-      rows.push([c.name, "cmbs_loan", `CMBS loan: ${p.name} (${p.city}, ${p.type})`, p.bal, "$", `occupancy ${p.occ ?? "n/a"}%, DSCR ${p.dscr ?? "n/a"}, ${p.status}`, p.trust, p.url, ""]);
+    const loans = columns.flatMap((c) => (c.cmbs || []).map((p) => [short(c), p.name, p.city, p.type, Math.round(p.bal || 0),
+      p.occ ?? "", p.dscr ?? "", p.status || "", p.trust || "", p.url || ""]));
+    if (loans.length) {
+      rows.push([], ["CMBS loans (SEC filings)"],
+        ["Place", "Property", "City", "Type", "Balance (dollars)", "Occupancy (percent)", "DSCR", "Status", "Trust", "Filing link"], ...loans);
     }
-    for (const c of columns) for (const p of c.sales || []) {
-      rows.push([c.name, "property_sale", `Sale: ${p.addr} (${p.city}, ${p.st}; ${p.type})`, p.price, "$", p.date, "State tax roll", p.url, p.sf ? `${p.sf} sq ft, $${p.psf ?? "n/a"}/sf` : ""]);
+    const sales = columns.flatMap((c) => (c.sales || []).map((p) => [short(c), p.date, p.addr, p.city, p.st, p.type, Math.round(p.price || 0),
+      p.sf ?? "", p.psf ?? "", p.url || ""]));
+    if (sales.length) {
+      rows.push([], ["Largest property sales, last 24 months (state tax rolls)"],
+        ["Place", "Sale date", "Address", "City", "State", "Type", "Price (dollars)", "Building sq ft", "Dollars per sq ft", "Record link"], ...sales);
     }
-    const csv = rows.map((r) => r.map((x) => `"${String(x ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
-    const a = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: "market_lookup_" + columns.map((c) => c.id).join("_") + ".csv" });
+    const cell = (x) => (typeof x === "number" ? String(x) : `"${String(x ?? "").replace(/"/g, '""')}"`);
+    const csv = "\ufeff" + rows.map((r) => r.map(cell).join(",")).join("\r\n");  // BOM so Excel reads accents and dashes
+    const slug = cols.filter((c) => c !== us).map((c) => short(c).replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "")).join("-") || "US";
+    const a = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })), download: `market_lookup_${slug}.csv` });
     document.body.append(a); a.click(); a.remove();
   });
 
