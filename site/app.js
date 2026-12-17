@@ -181,7 +181,10 @@
     const ins = [];
     let up = 0, down = 0, even = 0;
     for (const alt of keys) {
-      const k = alt.split("|").find((x) => pickVal(d, x, backups)[0] != null);
+      // the place's own figure first, then the nearest column (county before metro), whichever measure it has
+      const opts = alt.split("|");
+      let k = null;
+      for (const x of [d, ...(backups || [])]) { k = opts.find((o) => x.metrics[o] && x.metrics[o].value != null); if (k) break; }
       if (!k || !us || !meta.metrics[k]) continue;
       const [v, from] = pickVal(d, k, backups);
       const uv = (us.metrics[k] || {}).value;
