@@ -40,6 +40,7 @@ import datetime as dt
 import difflib
 import email.utils
 import io
+import hashlib
 import json
 import os
 import re
@@ -102,7 +103,7 @@ METRICS = {
     "jobs_k": ("Nonfarm jobs (thousands)", "thousands", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
     "job_g1_annual": ("Job growth, latest full year (QCEW annual average, all jobs)", "%", "BLS QCEW (Quarterly Census of Employment and Wages)", "https://www.bls.gov/cew/"),
     "job_g1": ("Job growth, last 12 months (BLS monthly survey, metros and US)", "%", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
-    "job_g5": ("Job growth since 2019", "%", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
+    "job_g5": ("Job growth since 2019", "%", "BLS Current Employment Statistics (metros, US); BLS QCEW (counties)", "https://www.bls.gov/sae/"),
     "job_g10": ("Job growth, 10 years", "%", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
     "office_jobs_g5": ("Office-using job growth since 2019 (private information, finance, professional services)", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
     "office_jobs_g1": ("Office-using job growth, 1 year", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
@@ -174,6 +175,7 @@ def cagr(a, b, years):
 
 
 def log(msg):
+    msg = redact(str(msg))  # never write an API key into the published build log
     LOG.append(msg)
     print("  " + msg, flush=True)
 
@@ -732,22 +734,52 @@ class ACS:
 # --------------------------------------------------------------------------- BLS API (CES, LAUS, CPI)
 
 def bls_series(ids, start, end):
-    """Returns {series_id: [(year, period, value), ...]}"""
+    """Returns {series_id: [(year, period, value), ...]}.
+    The BLS API allows 500 requests a day per key and a national build needs about 90, so every answer is saved in
+    cache/bls/. A saved answer under 20 hours old is reused without asking BLS again (same-day rebuilds cost nothing),
+    and when BLS refuses (daily limit reached, outage) the last saved answer is used, so numbers never drop out."""
     out = {}
     url = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
+    folder = CACHE / "bls"
+    folder.mkdir(parents=True, exist_ok=True)
+    stats = {"api": 0, "fresh": 0, "fallback": 0, "missing": 0}
     for i in range(0, len(ids), 50):
         chunk = ids[i:i + 50]
-        payload = {"seriesid": chunk, "startyear": str(start), "endyear": str(end), "annualaverage": True}
-        if KEYS.get("bls"):
-            payload["registrationkey"] = KEYS["bls"]
-        status, body = http(url, data=json.dumps(payload).encode(), headers={"Content-type": "application/json"})
-        d = json.loads(body or b"{}")
-        if d.get("status") != "REQUEST_SUCCEEDED":
-            log("BLS API: " + "; ".join(d.get("message", []) or [str(d.get("status"))]))
-        for s in d.get("Results", {}).get("series", []):
+        key = hashlib.sha1(json.dumps([chunk, start, end]).encode()).hexdigest()[:20]
+        p = folder / f"{key}.json"
+        d = None
+        if p.exists() and time.time() - p.stat().st_mtime < 20 * 3600:
+            d = json.loads(p.read_text())
+            stats["fresh"] += 1
+        else:
+            payload = {"seriesid": chunk, "startyear": str(start), "endyear": str(end), "annualaverage": True}
+            if KEYS.get("bls"):
+                payload["registrationkey"] = KEYS["bls"]
+            try:
+                status, body = http(url, data=json.dumps(payload).encode(), headers={"Content-type": "application/json"})
+                got = json.loads(body or b"{}")
+            except (RuntimeError, ValueError) as e:
+                got = {"status": "ERROR", "message": [str(e)]}
+            if got.get("status") == "REQUEST_SUCCEEDED" and got.get("Results", {}).get("series"):
+                d = got
+                p.write_text(json.dumps(got))
+                stats["api"] += 1
+            else:
+                msg = "; ".join(got.get("message", []) or [str(got.get("status"))])
+                if stats["fallback"] + stats["missing"] == 0:
+                    log("BLS API refused a request: " + redact(msg))
+                if p.exists():
+                    d = json.loads(p.read_text())
+                    stats["fallback"] += 1
+                else:
+                    stats["missing"] += 1
+        for s in (d or {}).get("Results", {}).get("series", []):
             pts = [(int(x["year"]), x["period"], num(x["value"])) for x in s.get("data", []) if num(x["value"]) is not None]
             if pts:
                 out[s["seriesID"]] = pts
+    log(f"BLS API: {stats['api']} requests answered, {stats['fresh']} reused from today's saved copy, "
+        f"{stats['fallback']} filled from an older saved copy, {stats['missing']} with no data")
+    bls_series.stats = stats
     return out
 
 
@@ -770,6 +802,12 @@ def latest_month(pts, cap=None):
     have = {(yy, mm): vv for yy, mm, vv in m}
     latest_month.prior_mo = mo
     return (y, mo, v), have.get((y - 1, mo))  # the same month a year earlier, or None (never a neighbouring month)
+
+
+def monthly(pts, last_n=120):
+    """[(\"YYYY-MM\", value)] for the newest last_n months, for trend lines."""
+    m = sorted((y, int(p[1:]), v) for y, p, v in pts if p.startswith("M") and p != "M13")
+    return [(f"{y}-{mo:02d}", v) for y, mo, v in m[-last_n:]]
 
 
 def yoy_pair(pts, cap=None, back=0):
@@ -824,6 +862,8 @@ def bls_metrics(geo, add, data, employment_rows):
         (y, mo, v), _ = latest_month(ces, cap)
         add("jobs_k", v, f"{MONTHS[mo - 1]} {y} (not seasonally adjusted)", bls_url(sid))
         pr = yoy_pair(ces, cap)
+        if pr and (pr[0], pr[1]) != (y, mo):
+            pr = None  # never pair a change with a different month than the job count shown
         if pr:
             y1, m1, v1, a1, _ = pr
             add("job_g1", pct(v1, a1), f"{MONTHS[m1 - 1]} {y1 - 1} to {MONTHS[m1 - 1]} {y1} (BLS monthly survey)", bls_url(sid))
@@ -858,13 +898,11 @@ def bls_metrics(geo, add, data, employment_rows):
     cap = bls_metrics.cap.get("laus") if geo.level == "us" else None
     if lid and latest_month(data[lid], cap)[0]:
         (y, mo, v), prior = latest_month(data[lid], cap)
-        add("unemp", v, f"{MONTHS[mo - 1]} {y} (not seasonally adjusted)", bls_url(lid))
+        gap = "" if prior is not None else f"; no 12-month change: {MONTHS[mo - 1]} {y - 1} was never published (federal shutdown)"
+        add("unemp", v, f"{MONTHS[mo - 1]} {y} (not seasonally adjusted){gap}", bls_url(lid))
         ts_add(geo, "Unemployment rate, annual average", sorted(annual(data[lid]).items()), "BLS LAUS")
-        pr = yoy_pair(data[lid], cap)
-        if pr:
-            y1, m1, v1, a1, _ = pr
-            note = "" if (y1, m1) == (y, mo) else f" (latest month with a year-earlier figure; {MONTHS[mo - 1]} {y - 1} wasn't published)"
-            add("unemp_chg", v1 - a1, f"{MONTHS[m1 - 1]} {y1 - 1} to {MONTHS[m1 - 1]} {y1}{note}", bls_url(lid))
+        if prior is not None:  # the change always ends in the same month as the rate shown next to it
+            add("unemp_chg", v - prior, f"{MONTHS[mo - 1]} {y - 1} to {MONTHS[mo - 1]} {y}", bls_url(lid))
     else:
         log(f"{geo.name}: no unemployment series found (tried {', '.join(laus_ids(geo))})")
 
@@ -1022,6 +1060,12 @@ def qcew_metrics(geo, add):
         rows_y, url_y = qcew_year(area, floor)
         if rows_y:
             latest, rows_now, url_now, now = floor, rows_y, url_y, qcew_sums(rows_y)
+    if now["private"] is None and geo.level == "cbsa" and getattr(geo, "counties", None):
+        # BLS publishes county industry detail before metro detail: add up the metro's counties for the same year
+        alt = qcew_county_sums(geo.counties, latest)
+        if alt and alt["private"]:
+            now = alt
+            qcew_metrics.summed = getattr(qcew_metrics, "summed", 0) + 1
     if now["private"] is None:  # newest metro files can hold only the all-industry total
         for y in range(latest - 1, latest - 3, -1):
             rows_y, url_y = qcew_year(area, y)
@@ -1063,6 +1107,34 @@ def qcew_metrics(geo, add):
             add(metric, pct(n_now, n_base), f"2019-{latest} annual, {label}" + (f"; {note}" if note else ""), urls)
         if metric == "office_jobs_g5" and now["private"] and n_now:
             add("office_jobs_share", n_now / now["private"] * 100, f"{latest} annual, {label}", url_now)
+    # trend lines (2019 to the newest year) for total jobs and each industry group, one consistent definition per line
+    def sums_in(year):
+        rows_y, _ = qcew_year(area, year)
+        d = qcew_sums(rows_y) if rows_y else None
+        if (d is None or d["private"] is None) and geo.level == "cbsa" and getattr(geo, "counties", None):
+            d = qcew_county_sums(geo.counties, year)
+        return qcew_boundary_fix(geo, area, year, d) if d else None
+    span = list(range(2019, latest + 1))
+    per_year = {y: (now if y == latest else (base if y == 2019 else sums_in(y))) for y in span}
+    if geo.level == "county":
+        tl = [(y, total_in(y)[0]) for y in range(2019, tot_year + 1)]
+        ts_add(geo, "Jobs (QCEW), annual average, thousands", [(y, v / 1000) for y, v in tl if v], "BLS QCEW")
+    for name, sets in (("Office-using jobs", OFFICE_SETS), ("Healthcare jobs", HEALTH_SETS), ("Retail jobs", RETAIL_SETS),
+                       ("Industrial jobs", INDUSTRIAL_SETS), ("Leisure and hospitality jobs", LEISURE_SETS)):
+        label = qcew_group(now, base, sets)[0]
+        codes = dict(sets).get(label)
+        pts = []
+        for y in span:
+            d = per_year.get(y)
+            if not d or not d["private"] or not codes or any(c.lstrip("-") in d["hidden"] or c.lstrip("-") not in d["ind"] for c in codes):
+                continue
+            pts.append((y, sum((-1 if c.startswith("-") else 1) * (d["ind"][c.lstrip("-")] or 0) for c in codes) / 1000))
+        if len(pts) >= 3:
+            ts_add(geo, f"{name} (QCEW, thousands; {label})", pts, "BLS QCEW")
+    pts = [(y, per_year[y]["estabs"]) for y in span if per_year.get(y) and per_year[y].get("estabs")]
+    if len(pts) >= 3:
+        ts_add(geo, "Private establishments (QCEW)", pts, "BLS QCEW")
+
     # 1- and 10-year change for the office-using and healthcare groups (same suppression rules)
     for yrs, suffix in ((1, "g1"), (10, "g10")):
         rows_o, url_o = qcew_year(area, latest - yrs)
@@ -1159,6 +1231,7 @@ class Permits:
             add("permits_per1k", sum(tot) / len(tot) / geo.pop_now * 1000, f"{yrs[0]}-{yrs[-1]} average", urls)
         now_u = self.units(geo, last)
         add("permits_units", now_u, f"{last}", self.urls[last])
+        ts_add(geo, "Housing units permitted", [(y, self.units(geo, y)) for y in sorted(self.by_year)], "Census Building Permits Survey")
         if last - 1 in self.by_year:
             add("permits_g1", pct(now_u, self.units(geo, last - 1)), f"{last - 1}-{last}", self.urls[last])
         if last - 5 in self.by_year:

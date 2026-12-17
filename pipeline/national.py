@@ -388,6 +388,12 @@ def qcew_load_year(year):
     return by_area
 
 
+def county_detail_share(by_area):
+    """Share of counties in a QCEW year that have private-industry detail."""
+    cs = [rows for a, rows in by_area.items() if a[:1].isdigit() and not a.endswith("000")]
+    return sum(1 for rows in cs if any(r.get("own_code") == "5" for r in rows)) / len(cs) if cs else 0
+
+
 def bulk_qcew_year(area, year):
     rows = qcew_load_year(year).get(area)
     return (rows or None), f"https://data.bls.gov/cew/data/api/{year}/a/area/{area}.csv"
@@ -871,8 +877,11 @@ def main():
         if lasts:
             M.bls_metrics.cap[kind] = lasts[len(lasts) // 2]  # the month most metros have reached
 
+    # industry detail year: the newest year with private-industry detail for the US and for counties (BLS publishes
+    # metro detail later; metros then add up their counties for that year, see qcew_metrics)
     yrs = [y for y in range(M.THIS_YEAR - 1, M.THIS_YEAR - 4, -1)
-           if any(r.get("own_code") == "5" for r in (qcew_load_year(y).get("C1258") or qcew_load_year(y).get("C3562") or []))]
+           if any(r.get("own_code") == "5" for r in (qcew_load_year(y).get("US000") or []))
+           and county_detail_share(qcew_load_year(y)) > 0.8]
     M.qcew_metrics.detail_year = yrs[0] if yrs else None
     for y in range(M.THIS_YEAR - 1, M.THIS_YEAR - 3, -1):
         for a in ("US000", "C1258", "24005"):
@@ -1071,8 +1080,10 @@ def main():
             "metrics": {k: {"label": v[0], "unit": v[1], "source": v[2], "page": v[3], "step": step_of(v[2]),
                             "better": BETTER.get(k, 0)} for k, v in M.METRICS.items()},
             "sections": SECTIONS, "blind_spots": BLIND_SPOTS, "lenses": LENSES,
-            "down": sorted({step_of(v[2]) for v in M.METRICS.values()} - steps_with_data - {""}
-                   - (set() if company else {"Zillow", "Redfin", "Apartment List", "GSA"})),
+            "down": sorted(({step_of(v[2]) for v in M.METRICS.values()} - steps_with_data - {""}
+                   - (set() if company else {"Zillow", "Redfin", "Apartment List", "GSA"}))
+                   | ({step_of(M.METRICS[k][2]) for k in ("unemp", "job_g1")} - {""}
+                      if getattr(M.bls_series, "stats", {}).get("missing") else set())),
             "notes": [n for n in M.LOG if not any(c.label in n for c in geos)][-200:]}
     (DATA / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     (HERE / "build_log.txt").write_text("\n".join(M.LOG), encoding="utf-8")

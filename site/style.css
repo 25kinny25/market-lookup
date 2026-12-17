@@ -208,3 +208,5 @@ table.loans td.bad { color: var(--down); font-weight: 600; }
 .verdict { margin: 4px 0 6px; font-size: 14.5px; line-height: 1.45; }
 .verdict .muted { display: block; margin-top: 2px; }
 table.loans th .rk { display: block; font-weight: 400; }
+
+table.loans td.thin { color: var(--muted); font-style: italic; }

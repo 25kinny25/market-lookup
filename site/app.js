@@ -126,7 +126,7 @@
         const what = jk === "job_g1" ? `from ${per} (BLS monthly survey)` : `in the latest full year (${per.replace(" annual averages", "")}, QCEW annual averages)`;
         parts.push(`Total jobs changed ${p1(g(jk))} ${what}${vs(g(jk), u(jk), 0.3)}`);
       }
-      if (g("office_jobs_g5") != null) parts.push(`office-using jobs (finance, professional services, information) ${p1(g("office_jobs_g5"))} since 2019${vs(g("office_jobs_g5"), u("office_jobs_g5"))}`);
+      if (g("office_jobs_g5") != null) parts.push(`office-using jobs (finance, professional services, information) ${p1(g("office_jobs_g5"))} from ${(d.metrics.office_jobs_g5.period.match(/^\d{4}-\d{4}/) || ["2019 to the latest year"])[0].replace("-", " to ")} (QCEW annual averages)${vs(g("office_jobs_g5"), u("office_jobs_g5"))}`);
       else gaps.push("office-using jobs");
       out.push(parts.join("; ") + ".");
     } else if (d.level !== "place") gaps.push("job growth");
@@ -359,16 +359,17 @@
   // ---------- key numbers
   const KEY = [
     { k: "pop_k", sub: "pop_g5", subl: "over 5 years", series: "Population", label: "Population" },
-    { k: "jobs_k", sub: "job_g1", subl: "last 12 months (monthly survey)", sub2: "job_g1_annual", subl2: "latest full year (QCEW)", series: "Nonfarm jobs", label: "Nonfarm jobs" },
-    { k: "office_jobs_g5", sub: "office_jobs_g1", subl: "last year", label: "Office-using job growth since 2019", noUSsub: true },
+    { k: "jobs_k", sub: "job_g1", subl: "last 12 months (monthly survey)", sub2: "job_g1_annual", subl2: "latest full year (QCEW)", series: ["Nonfarm jobs", "Jobs (QCEW)"], label: "Nonfarm jobs" },
+    { k: "office_jobs_g5", sub: "office_jobs_g1", subl: "last year", series: "Office-using jobs", label: "Office-using job growth since 2019", noUSsub: true },
     { k: "unemp", sub: "unemp_chg", subl: "vs a year earlier", series: "Unemployment rate", label: "Unemployment rate" },
     { k: "med_hhi", sub: "inc_g5_real", subl: "real, about 5 years", label: "Median household income" },
     { k: "zori", sub: "zori_g1", subl: "last 12 months", series: "zori", label: "Typical asking rent (Zillow)", alt: { k: "fmr_2br", sub: "fmr_g1", subl: "last year", series: "HUD Fair Market Rent", label: "HUD Fair Market Rent, 2-bed" } },
     { k: "zhvi", sub: "zhvi_g1", subl: "last 12 months", series: "zhvi", label: "Typical home value (Zillow)", alt: { k: "home_value", label: "Median home value (Census)" } },
-    { k: "permits_units", sub: "permits_g5", subl: "vs 5 years earlier", label: "Housing units permitted (last full year)" },
+    { k: "permits_units", sub: "permits_g5", subl: "vs 5 years earlier", series: "Housing units permitted", label: "Housing units permitted (last full year)" },
   ];
   function seriesFor(doc, name) {
     if (!name || !doc.series) return null;
+    if (Array.isArray(name)) { for (const n of name) { const p = seriesFor(doc, n); if (p) return p; } return null; }
     const key = Object.keys(doc.series).find((s) => s.startsWith(name));
     const pts = key ? doc.series[key] : null;
     if (!pts || pts.length < 3) return null;
@@ -397,8 +398,13 @@
     svg.addEventListener("mouseleave", () => { dot.setAttribute("visibility", "hidden"); hideTip(); });
     return svg;
   }
-  const SERIES_OF = { pop_k: "Population", pop_g5: "Population", pop_g10: "Population", jobs_k: "Nonfarm jobs", job_g1: "Nonfarm jobs", job_g5: "Nonfarm jobs",
-    job_g10: "Nonfarm jobs", unemp: "Unemployment rate", unemp_chg: "Unemployment rate", zori: "zori", zori_g1: "zori", zhvi: "zhvi", zhvi_g1: "zhvi",
+  const SERIES_OF = { pop_k: "Population", pop_g5: "Population", pop_g10: "Population", jobs_k: ["Nonfarm jobs", "Jobs (QCEW)"], job_g1: ["Nonfarm jobs", "Jobs (QCEW)"], job_g5: ["Nonfarm jobs", "Jobs (QCEW)"],
+    job_g10: ["Nonfarm jobs", "Jobs (QCEW)"], job_g1_annual: ["Nonfarm jobs", "Jobs (QCEW)"], job_cagr: ["Nonfarm jobs", "Jobs (QCEW)"],
+    office_jobs_g5: "Office-using jobs", office_jobs_g1: "Office-using jobs", office_jobs_g10: "Office-using jobs", office_jobs_share: "Office-using jobs",
+    health_jobs_g5: "Healthcare jobs", health_jobs_g1: "Healthcare jobs", health_jobs_g10: "Healthcare jobs", retail_jobs_g5: "Retail jobs",
+    industrial_jobs_g5: "Industrial jobs", leisure_jobs_g5: "Leisure and hospitality jobs", estabs_g5: "Private establishments",
+    permits_units: "Housing units permitted", permits_g5: "Housing units permitted", permits_g1: "Housing units permitted",
+    bus_vac_rate: "Business address vacancy", bus_vac_chg: "Business address vacancy", al_rent_g1: "zori", unemp: "Unemployment rate", unemp_chg: "Unemployment rate", zori: "zori", zori_g1: "zori", zhvi: "zhvi", zhvi_g1: "zhvi",
     fmr_2br: "HUD Fair Market Rent", fmr_g1: "HUD Fair Market Rent", pcpi: "Per-capita personal income", pcpi_g5_real: "Per-capita personal income",
     hpi_g1: "House price index", hpi_cagr5: "House price index", list_price: "Median listing price", gdp_cagr5: "Real GDP", rf_price: "median sale price" };
   const sparkCap = (pts) => el("span", { class: "rk", text: `Trend ${String(pts[0][0]).slice(0, 4)} to ${String(pts[pts.length - 1][0]).slice(0, 7)}` });
@@ -604,12 +610,14 @@
     if (prSec && py) {
       const years = [...new Set(Object.values(py.psf_years).flatMap((v) => Object.keys(v)))].sort().slice(-6);
       const rows = Object.entries(py.psf_years).map(([t, v]) => el("tr", {}, el("th", { scope: "row", text: t }),
-        ...years.map((y) => el("td", { class: "num", title: v[y] ? `${v[y][1]} sales` : "", text: v[y] ? `$${v[y][0]}` : "—" }))));
+        ...years.map((y) => el("td", { class: "num" + (!v[y] ? " blank" : v[y][1] < 5 ? " thin" : ""),
+          title: v[y] ? `${v[y][1]} sales` + (v[y][1] < 5 ? " (fewer than 5: treat with caution)" : "") : "No year with at least 3 sales",
+          text: v[y] ? `$${Math.round(v[y][0]).toLocaleString()} (${v[y][1]} sale${v[y][1] === 1 ? "" : "s"})` : "—" }))));
       prSec.append(el("h4", { class: "subhead", text: `Median sale price per square foot by year: ${short(py)} (Maryland)` }),
         el("div", { class: "tablewrap" }, el("table", { class: "loans" },
           el("thead", {}, el("tr", {}, el("th", { text: "Property type" }), ...years.map((y) => el("th", { class: "num", text: y })))),
           el("tbody", {}, ...rows))),
-        el("p", { class: "muted small pad", text: "Market sales of buildings of 2,000+ sq ft; a year needs at least 3 sales to show. The tax roll keeps each parcel's latest sale only, so older years undercount properties that have since resold. Hover a figure for the number of sales." }));
+        el("p", { class: "muted small pad", text: "Market sales of buildings of 2,000+ sq ft; a year needs at least 3 sales to show, and figures from fewer than 5 sales are grayed out. The tax roll keeps each parcel's latest sale only, so older years undercount properties that have since resold." }));
     }
     $("#secnav").replaceChildren(...nav);
     $("#sections").replaceChildren(...secs);
