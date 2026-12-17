@@ -281,6 +281,18 @@ class BulkACS(M.ACS):
         M.log(f"ACS {year} {survey} {level}: {len(core)} areas")
         return self.store[key]
 
+    def same_area(self, geo, base):
+        """The base-year metro covers today's counties if its population matches theirs (within 4%)."""
+        counties = getattr(geo, "counties", [])
+        p0 = self.clean(base.get("B01003_001E"))
+        if not counties or not p0:
+            return True
+        data, _ = self.load(self.base, "acs5", "county")
+        pops = [self.clean((data.get(c) or {}).get("B01003_001E")) for c in counties]
+        if any(p is None for p in pops) or not sum(pops):
+            return True
+        return abs(sum(pops) / p0 - 1) <= 0.04
+
     def get(self, geo, year):
         for survey in ("acs1", "acs5"):
             data, u = self.load(year, survey, geo.level)
@@ -613,6 +625,12 @@ def main():
     yrs = [y for y in range(M.THIS_YEAR - 1, M.THIS_YEAR - 4, -1)
            if any(r.get("own_code") == "5" for r in (qcew_load_year(y).get("C1258") or qcew_load_year(y).get("C3562") or []))]
     M.qcew_metrics.detail_year = yrs[0] if yrs else None
+    for y in range(M.THIS_YEAR - 1, M.THIS_YEAR - 3, -1):
+        for a in ("US000", "C1258", "24005"):
+            rows = qcew_load_year(y).get(a) or []
+            own = sorted({(r.get("own_code"), r.get("industry_code")) for r in rows if r.get("industry_code") in ("10", "1022")})
+            M.log(f"QCEW check {y} {a}: {len(rows)} rows; own/industry present for 10 and 1022: {own}")
+    M.log(f"QCEW industry detail year: {M.qcew_metrics.detail_year}")
     permits = M.Permits()
     company = None
     if S.enabled():

@@ -394,7 +394,8 @@ class PopEst:
         intl = [num(r.get(f"INTERNATIONALMIG{y}")) for y in yrs]
         if all(x is not None for x in pops + dom):
             avg_pop = sum(pops) / len(pops)
-            add("net_mig_per1k", sum(dom) / len(dom) / avg_pop * 1000, f"2021-{v} average", url)
+            if geo.level != "us":  # moves within the US cancel out nationally
+                add("net_mig_per1k", sum(dom) / len(dom) / avg_pop * 1000, f"2021-{v} average", url)
         if all(x is not None for x in pops + intl):
             avg_pop = sum(pops) / len(pops)
             add("intl_mig_per1k", sum(intl) / len(intl) / avg_pop * 1000, f"2021-{v} average", url)
@@ -641,6 +642,10 @@ class ACS:
                 return vals[0], f"{label}, {survey}", u
         return None, None, None
 
+    def same_area(self, geo, base):
+        """Whether the base-year record covers today's metro; the national build checks county populations."""
+        return True
+
     def metrics(self, geo, add, cpi):
         if not self.latest:
             return
@@ -653,6 +658,10 @@ class ACS:
         if not now:
             log(f"{geo.name}: no ACS data")
             return
+        if base and geo.level == "cbsa" and not self.same_area(geo, base):
+            log(f"{getattr(geo, 'label', geo.name)}: the metro's official boundary changed since {self.base}, so ACS "
+                f"{self.base}-{yr} changes are left out (they would compare different areas)")
+            base = None
         lab = lambda s, y: f"{y} ACS 1-year" if s == "acs1" else f"{y - 4}-{y} ACS 5-year"
         hh = num(now["B11001_001E"])
         add("households_k", hh / 1000 if hh else None, lab(s_now, yr), u_now)
@@ -917,6 +926,43 @@ def qcew_detail_year(geo):
     return None
 
 
+def qcew_county_sums(counties, year):
+    """qcew_sums for a group of counties, added up; an industry hidden in any county is hidden in the sum."""
+    out = {"total": 0, "private": 0, "pay": None, "estabs": 0, "federal": 0, "ind": {}, "hidden": set()}
+    wages = 0
+    for c in counties:
+        rows, _ = qcew_year(c, year)
+        if not rows:
+            return None
+        d = qcew_sums(rows)
+        for k in ("total", "private", "estabs", "federal"):
+            out[k] = None if out[k] is None or d[k] is None else out[k] + d[k]
+        if d["pay"] and d["total"]:
+            wages += d["pay"] * d["total"]
+        for ind, e in d["ind"].items():
+            out["ind"][ind] = (out["ind"].get(ind) or 0) + (e or 0)
+        out["hidden"] |= d["hidden"]
+        for ind in list(out["ind"]):
+            if ind not in d["ind"]:
+                out["hidden"].add(ind)
+    out["pay"] = wages / out["total"] if out["total"] else None
+    return out
+
+
+def qcew_boundary_fix(geo, area, year, sums):
+    """BLS files each year's metro on that year's official boundary. When today's counties don't add up to the
+    file's metro (the boundary changed, e.g. Salisbury MD-DE became Salisbury MD in 2023), use the counties."""
+    if geo.level != "cbsa" or not getattr(geo, "counties", None) or not sums or not sums["total"]:
+        return sums
+    alt = qcew_county_sums(geo.counties, year)
+    if alt and alt["total"] and abs(alt["total"] / sums["total"] - 1) > 0.02:
+        if year not in getattr(geo, "_qcew_fixed", set()):
+            geo._qcew_fixed = getattr(geo, "_qcew_fixed", set()) | {year}
+            log(f"{getattr(geo, 'label', geo.name)}: QCEW {year} uses an older metro boundary; summed today's counties instead")
+        return alt
+    return sums
+
+
 def qcew_metrics(geo, add):
     area = qcew_area(geo)
     latest = None
@@ -943,7 +989,8 @@ def qcew_metrics(geo, add):
                 log(f"{geo.label}: QCEW {latest} has no industry detail yet; industry figures use {y}")
                 latest, rows_now, url_now, now = y, rows_y, url_y, qcew_sums(rows_y)
                 break
-    base = qcew_sums(rows_base) if rows_base else None
+    base = qcew_boundary_fix(geo, area, 2019, qcew_sums(rows_base)) if rows_base else None
+    now = qcew_boundary_fix(geo, area, latest, now)
     add("avg_pay", pay, f"{pay_year} annual", pay_url)
     if geo.level == "county":  # no CES series for counties: use QCEW for total jobs
         add("jobs_k", now["total"] / 1000 if now["total"] else None, f"{latest} annual average (QCEW covered jobs)", url_now)
@@ -970,7 +1017,7 @@ def qcew_metrics(geo, add):
         rows_o, url_o = qcew_year(area, latest - yrs)
         if not rows_o:
             continue
-        other = qcew_sums(rows_o)
+        other = qcew_boundary_fix(geo, area, latest - yrs, qcew_sums(rows_o))
         if other["private"] is None:
             continue
         for metric, sets in (("office_jobs", OFFICE_SETS), ("health_jobs", HEALTH_SETS)):
@@ -1131,11 +1178,12 @@ def fred_metrics(geo, add):
         n_per_year = 12 // step
         a1, _ = back(pts, 12)
         a5, d5 = back(pts, 60)
-        add("hpi_g1", pct(pts[-1][1], a1), f"{pts[-1][0][:7]}, 1 year", url)
-        add("hpi_cagr5", cagr(pts[-1][1], a5, 5), f"{d5[:7] if d5 else ''} to {pts[-1][0][:7]}", url)
+        when = (lambda d: d[:4]) if step == 12 else (lambda d: f"{d[:4]} Q{(int(d[5:7]) - 1) // 3 + 1}")
+        add("hpi_g1", pct(pts[-1][1], a1), f"{when(pts[-1][0])}, 1 year", url)
+        add("hpi_cagr5", cagr(pts[-1][1], a5, 5), f"{when(d5) if d5 else ''} to {when(pts[-1][0])}", url)
         a10, d10 = back(pts, 120)
         if a10:
-            add("hpi_g10", pct(pts[-1][1], a10), f"{d10[:7]} to {pts[-1][0][:7]}", url)
+            add("hpi_g10", pct(pts[-1][1], a10), f"{when(d10)} to {when(pts[-1][0])}", url)
         ts_add(geo, "House price index (FHFA)", pts, "FHFA via FRED")
     else:
         missing.append(ids["hpi"])
@@ -1180,6 +1228,7 @@ def fred_metrics(geo, add):
                 a1, _ = back(pts, 12)
                 if chg and a1 is not None:
                     add(chg, pts[-1][1] - a1, f"12 months to {pts[-1][0]}", url)
+    missing = [m for m in missing if not re.match(r"^(QGMP|REALGDPALL)", m or "")]  # GDP comes from BEA in bulk
     if missing:
         log(f"{geo.label}: FRED has no series {', '.join(missing)}")
 
