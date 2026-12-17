@@ -13,6 +13,9 @@ government source it came from and shows the period it covers.
   `pipeline/market_pull.py` holds the metric definitions and maths. It is the same script
   that pulls a few markets into Excel on your own PC.
 * `site/` is the website. It's plain HTML and JavaScript, with no server.
+* `pipeline/guide_deck.py` builds the user guide (`site/guide/market-lookup-guide.pptx`, linked on the home page)
+  after each build, from the site's own sections, metrics, lenses and page text, so it always matches the site.
+  To explain a new metric in plain English, add a line to `GUIDE` in that file; until then it is described from its label.
 * `.github/workflows/refresh.yml` runs the pull every Monday, and whenever you press
   **Run workflow**, then publishes the site on GitHub Pages.
 
