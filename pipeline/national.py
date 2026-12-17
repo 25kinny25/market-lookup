@@ -612,11 +612,13 @@ class CityZillow:
             self.t[kind] = (out, url)
             M.log(f"Zillow {kind.upper()} cities: {sum(1 for v in out.values() if v)} cities")
 
-    def metrics(self, name, st, add):
+    def metrics(self, name, st, add, geo=None):
         for kind, (out, url) in self.t.items():
             pts = out.get((name.lower(), st))
             if pts:
                 S._series_metrics(add, pts, kind, S.ZILLOW_PAGE)
+                if geo is not None:  # monthly history for the trend line on the card
+                    M.ts_add(geo, f"{kind} (Zillow)", pts[-72:], "Zillow Research")
 
 
 ACS_SRC = ("Census American Community Survey 5-year", "https://www.census.gov/programs-surveys/acs")
@@ -704,7 +706,7 @@ def build_towns(acs, cpi, cm, places, built_ids, rank_pool, peers, pop_vintage):
                 add("pop_g5", M.pct(pa, pb), f"ACS {yr - 9}-{yr - 5} to {yr - 4}-{yr} (5-year surveys; no yearly estimate for unincorporated places)",
                     acs.page_url(yr, "acs5", g), src=ACS_SRC)
         try:
-            zc.metrics(name.rsplit(", ", 1)[0].split(" (")[0], st_abbr, add)
+            zc.metrics(name.rsplit(", ", 1)[0].split(" (")[0], st_abbr, add, g)
         except Exception as e:  # noqa: BLE001
             M.log(f"{name}: Zillow city failed: {e}")
         cm_list = None
