@@ -359,26 +359,40 @@
     "med_hhi", "inc_g5_real", "zori", "zori_g1", "zhvi", "zhvi_g1", "fmr_2br", "permits_units", "permits_g5", "rpp_all", "top_lq", "fed_jobs_share"];
   function renderCards() {
     const d = columns[0];
+    const lensOn = lens !== "Overview" && meta.lenses && meta.lenses[lens];
     if (columns.length > 1) {
-      const keys = lens !== "Overview" && meta.lenses && meta.lenses[lens] ? meta.lenses[lens].key : KEY_COMPARE;
-      $("#key-title").textContent = lens === "Overview" ? "Side by side" : `Side by side: what matters for ${lens.toLowerCase()}`;
+      // the key cards (with trend lines) for the first place, filling county-only figures from the next column, then the side-by-side table
+      const keys = lensOn ? meta.lenses[lens].key : KEY_COMPARE;
+      $("#key-title").textContent = (lensOn ? `What matters for ${lens.toLowerCase()} in ` : "Key numbers for ") + short(d);
       $("#cards").className = "";
-      $("#cards").replaceChildren(snapshot(keys));
+      const grid = el("div", { class: "cards" }, ...(lensOn ? lensCards(d, meta.lenses[lens].key) : keyCards(d, columns.slice(1))));
+      $("#cards").replaceChildren(grid,
+        el("h2", { class: "h-key", style: "margin-top:22px", text: lensOn ? `Side by side: what matters for ${lens.toLowerCase()}` : "Side by side" }),
+        snapshot(keys));
       return;
     }
     $("#cards").className = "cards";
-    $("#key-title").textContent = (lens === "Overview" ? "Key numbers for " : `What matters for ${lens.toLowerCase()} in `) + short(d);
-    if (lens !== "Overview" && meta.lenses && meta.lenses[lens]) {
-      $("#cards").replaceChildren(...lensCards(d, meta.lenses[lens].key));
-      return;
-    }
+    $("#key-title").textContent = (lensOn ? `What matters for ${lens.toLowerCase()} in ` : "Key numbers for ") + short(d);
+    $("#cards").replaceChildren(...(lensOn ? lensCards(d, meta.lenses[lens].key) : keyCards(d, [])));
+  }
+  // one card per key figure; when the place doesn't publish a figure (towns have no job data), take it from the next column and say so
+  function keyCards(d0, backups) {
     const cards = [];
     for (let spec of KEY) {
-      if (!d.metrics[spec.k] && spec.alt && d.metrics[spec.alt.k]) spec = spec.alt;
+      let d = d0;
+      const has = (x, sp) => x.metrics[sp.k] && x.metrics[sp.k].value != null;
+      if (!has(d, spec) && spec.alt && has(d, spec.alt)) spec = spec.alt;
+      let from = "";
+      if (!has(d, spec)) {
+        const b = backups.find((x) => x.level !== "us" && (has(x, spec) || (spec.alt && has(x, spec.alt))));
+        if (!b) continue;
+        d = b;
+        if (!has(d, spec)) spec = spec.alt;
+        from = short(b);
+      }
       const v = d.metrics[spec.k];
-      if (!v || v.value == null) continue;
       const card = el("div", { class: "card", title: `${meta.metrics[spec.k].label}: ${v.period}. Source: ${v.source}` },
-        el("span", { class: "lbl", text: spec.label }),
+        el("span", { class: "lbl", text: spec.label + (from ? ` (${from})` : "") }),
         el("span", { class: "val", text: fmt(spec.k, v.value) }));
       const s = spec.sub && d.metrics[spec.sub];
       if (s && s.value != null) {
@@ -398,7 +412,7 @@
       if (pts) card.append(spark(pts));
       cards.push(card);
     }
-    $("#cards").replaceChildren(...cards);
+    return cards;
   }
 
   // ---------- tables
