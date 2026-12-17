@@ -545,7 +545,6 @@
     try { if (localStorage.getItem("showsrc")) { $("#showsrc").checked = true; document.body.classList.add("sources"); } } catch (_) {}
     const built = `Data last refreshed ${meta.built}.`;
     $("#built").textContent = built;
-    $("#built-home").textContent = built;
     DataAPI.preload && DataAPI.preload();
     $("#blindlist").replaceChildren(...meta.blind_spots.map((b) => typeof b === "string" ? el("li", { text: b })
       : el("li", {}, el("strong", { text: b.item }), el("span", { class: "where", text: "Where to get it: " + b.where }))));
