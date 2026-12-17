@@ -48,7 +48,7 @@
     const sign = (x, s) => (signed && x > 0 ? "+" : "") + s;
     const n1 = (x) => (Math.abs(x) < 0.05 ? 0 : x).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     if (Math.abs(v) < 0.05 && ["%", "%/yr", "pts"].includes(unit)) v = 0;
-    const money = (x) => (Math.abs(x) >= 1e9 ? "$" + (x / 1e9).toFixed(2) + "B" : Math.abs(x) >= 1e6 ? "$" + (x / 1e6).toFixed(2) + "M" : "$" + Math.round(x).toLocaleString("en-US"));
+    const money = (x) => (x < 0 ? "−" : "") + (Math.abs(x) >= 1e9 ? "$" + (Math.abs(x) / 1e9).toFixed(2) + "B" : Math.abs(x) >= 1e6 ? "$" + (Math.abs(x) / 1e6).toFixed(2) + "M" : "$" + Math.round(Math.abs(x)).toLocaleString("en-US"));
     switch (unit) {
       case "%": return sign(v, n1(v) + "%");
       case "%/yr": return sign(v, n1(v) + "%/yr");
@@ -83,6 +83,7 @@
 
   // better or worse than the US for a landlord's demand case; 0 when it depends (prices, rents, sizes)
   function judge(k, v, u) {
+    if (u == null && k === "net_mig_per1k") u = 0; // domestic moves net to zero nationally
     const b = (meta.metrics[k] || {}).better || 0;
     const d = vsUS(k, v, u);
     if (!b || !d || !d.d) return "";
@@ -125,7 +126,7 @@
     if (g("inc_g5_real") != null || g("pcpi_g5_real") != null) {
       const k = g("inc_g5_real") != null ? "inc_g5_real" : "pcpi_g5_real";
       const what = k === "inc_g5_real" ? "Median household income" : "Per-capita income";
-      out.push(`${what} grew ${p1(g(k))} after inflation over about 5 years${vs(g(k), u(k))}.`);
+      out.push(`${what} ${g(k) >= 0 ? "rose" : "fell"} ${Math.abs(g(k)).toFixed(1)}% after inflation over about 5 years${vs(g(k), u(k))}.`);
     } else gaps.push("income growth");
     // pricing
     const rk = g("zori_g1") != null ? ["zori_g1", "Asking rents (Zillow)", "in the last 12 months"] : g("fmr_g1") != null ? ["fmr_g1", "HUD Fair Market Rents", "this year"] : null;
@@ -149,12 +150,15 @@
     return out.slice(0, 5);
   }
   function renderTakeaways() {
-    const d = columns[0];
+    const places = columns.filter((c) => c.level !== "us");
     const box = $("#takeaways");
-    if (d.level === "us") { box.hidden = true; return; }
+    if (!places.length) { box.hidden = true; return; }
     box.hidden = false;
-    $("#tk-title").textContent = "Takeaways for " + short(d);
-    $("#tk-list").replaceChildren(...takeaways(d).map((t) => el("li", { text: t })));
+    $("#tk-title").textContent = places.length > 1 ? "Takeaways" : "Takeaways for " + short(places[0]);
+    box.classList.toggle("multi", places.length > 1);
+    $("#tk-list").replaceChildren(...places.map((d) => el("div", { class: "tk-one" },
+      places.length > 1 ? el("h3", { text: short(d) }) : null,
+      el("ul", {}, ...takeaways(d).map((t) => el("li", { text: t }))))));
     const down = new Set(meta.down || []);
     for (const c of columns) for (const s of Object.keys(c.failed || {})) down.add(s);
     $("#alert").hidden = !down.size;
@@ -242,7 +246,7 @@
     const chips = columns.map((c, i) => {
       const x = el("button", { type: "button", class: "x", "aria-label": "Remove " + c.name, text: "×" });
       x.addEventListener("click", () => { columns.splice(i, 1); if (!columns.length) context = ""; update(); });
-      return el("span", { class: "chip" + (i === 0 ? " first" : "") }, el("span", { class: "tag", text: levelTag(c) }), el("span", { text: c.name }), x);
+      return el("span", { class: "chip" + (i === 0 ? " first" : "") }, el("span", { class: "tag", text: levelTag(c) }), el("span", { text: c.name.replace(/ (metro|micro) area$/i, ""), title: c.name }), x);
     });
     const add = el("button", { type: "button", class: "chip chip-add", text: "+ Add a location to compare" });
     add.addEventListener("click", () => { q.focus(); });
@@ -327,8 +331,38 @@
     }
     return cards;
   }
+  // side-by-side snapshot when comparing: the key numbers as one table, every place a column
+  function snapshot(keys) {
+    const cols = [...columns, us].filter(Boolean);
+    const rows = keys.filter((k) => meta.metrics[k] && cols.some((c) => c.metrics[k] && c.metrics[k].value != null)).map((k) => {
+      const tr = el("tr", {}, el("th", { scope: "row", text: meta.metrics[k].label }));
+      for (const c of cols) {
+        const v = c.metrics[k], has = v && v.value != null;
+        const j = has && c !== us && us ? judge(k, v.value, (us.metrics[k] || {}).value) : "";
+        const dir = j ? (v.value > ((us.metrics[k] || {}).value ?? 0) ? " hi" : " lo") : "";
+        const td = el("td", { class: "num" + (c === us ? " us" : "") + (j ? " " + j + dir : "") + (has ? "" : " blank"), text: has ? fmt(k, v.value) : "—" });
+        td.title = has ? `${v.period} · ${v.source}` : "Not available for this place";
+        tr.append(td);
+      }
+      return tr;
+    });
+    return el("div", { class: "sec snap" }, el("div", { class: "tablewrap" }, el("table", {},
+      el("colgroup", {}, el("col", { class: "c-measure" }), ...cols.map(() => el("col", {}))),
+      el("thead", {}, el("tr", {}, el("th", { text: "Measure" }), ...cols.map((c) => el("th", { class: "num" + (c === us ? " us" : ""), text: short(c) })))),
+      el("tbody", {}, ...rows))));
+  }
+  const KEY_COMPARE = ["pop_k", "pop_g5", "pop_g10", "net_mig_per1k", "jobs_k", "job_g1", "job_g10", "office_jobs_g5", "unemp",
+    "med_hhi", "inc_g5_real", "zori", "zori_g1", "zhvi", "zhvi_g1", "fmr_2br", "permits_units", "permits_g5", "rpp_all", "top_lq", "fed_jobs_share"];
   function renderCards() {
     const d = columns[0];
+    if (columns.length > 1) {
+      const keys = lens !== "Overview" && meta.lenses && meta.lenses[lens] ? meta.lenses[lens].key : KEY_COMPARE;
+      $("#key-title").textContent = lens === "Overview" ? "Side by side" : `Side by side: what matters for ${lens.toLowerCase()}`;
+      $("#cards").className = "";
+      $("#cards").replaceChildren(snapshot(keys));
+      return;
+    }
+    $("#cards").className = "cards";
     $("#key-title").textContent = (lens === "Overview" ? "Key numbers for " : `What matters for ${lens.toLowerCase()} in `) + short(d);
     if (lens !== "Overview" && meta.lenses && meta.lenses[lens]) {
       $("#cards").replaceChildren(...lensCards(d, meta.lenses[lens].key));
@@ -392,7 +426,7 @@
           const has = v && v.value != null;
           const miss = has ? null : missing(k, c);
           const j = has && c !== us && us ? judge(k, v.value, (us.metrics[k] || {}).value) : "";
-          const dir = j ? (vsUS(k, v.value, us.metrics[k].value).d > 0 ? " hi" : " lo") : "";
+          const dir = j ? (v.value > ((us.metrics[k] || {}).value ?? 0) ? " hi" : " lo") : "";
           const td = el("td", { class: "num" + (c === us ? " us" : "") + (has ? "" : " blank " + miss.cls) + (j ? " " + j + dir : ""), text: has ? fmt(k, v.value) : miss.text });
           td.title = has ? `${v.period} · ${v.source}` + (j ? (j === "good" ? " · better than the US" : " · weaker than the US") : "") : miss.title;
           if (has && v.rank && c !== us) td.append(el("span", { class: "rk", text: `${ordinal(v.rank)} of ${v.of.toLocaleString("en-US")}` }));

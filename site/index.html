@@ -20,9 +20,28 @@
 
   <main>
     <section id="home">
-      <h1>Look up any US market</h1>
-      <p class="lede">Type a town, county or metro. You get its county and metro next to the US, with every number linked to the government or company source it came from and the period it covers.</p>
-      <div class="examples" id="examples"></div>
+      <div class="hero">
+        <h1>Market research for any US town, county or metro</h1>
+        <p class="lede">Type a place in the search bar above. In one page you get the demand, supply, pricing and risk picture a commercial real estate team needs for a first look, with the place's county and metro shown next to the US average. Every number links to the government or company source it came from and shows the period it covers.</p>
+        <div class="examples"><span class="muted small">Try:</span><span id="examples"></span></div>
+      </div>
+
+      <h2 class="h-home">What you'll see</h2>
+      <div class="whatgrid">
+        <div class="what"><h3>Demand</h3><p>Population, household and migration trends; total and office-using jobs; healthcare jobs; hiring rates; business openings; income growth after inflation; the income of people moving in.</p></div>
+        <div class="what"><h3>Supply</h3><p>Housing units permitted, the 1- and 5-year trend and the multifamily share, as a read on how much new housing is coming.</p></div>
+        <div class="what"><h3>Pricing</h3><p>Asking rents and home values (Zillow, Redfin, Apartment List, HUD Fair Market Rents), apartment vacancy, cost of living, mortgage and 10-year Treasury rates, inflation.</p></div>
+        <div class="what"><h3>Risk</h3><p>Unemployment, dependence on a single industry, reliance on federal jobs and contracts, and federal leases expiring soon.</p></div>
+      </div>
+
+      <h2 class="h-home">How to use it</h2>
+      <ol class="steps">
+        <li><strong>Search</strong> for a town, county or metro. A town opens the county and metro it sits in.</li>
+        <li><strong>Read the takeaways</strong> at the top: a few plain sentences on how the place compares with the US, written only from the figures.</li>
+        <li><strong>Pick a property type</strong> (office, medical office, retail, industrial, multifamily) to bring the numbers that matter for it to the front.</li>
+        <li><strong>Compare</strong>: use "+ Compare" in the search results to add more places side by side. Blue means better than the US and orange means weaker.</li>
+        <li><strong>Share or export</strong>: copy the link, download a CSV of every figure with its source, or print to PDF.</li>
+      </ol>
       <p class="muted small" id="built-home"></p>
     </section>
 
@@ -39,13 +58,15 @@
           <button id="print" type="button">Print / PDF</button>
         </div>
       </div>
-      <div class="related" id="related"></div>
-      <p class="stamp" id="stamp"></p>
+      <div class="subbar">
+        <div class="related" id="related"></div>
+        <p class="stamp" id="stamp"></p>
+      </div>
 
       <p class="alert" id="alert" role="status" hidden></p>
       <section class="takeaways" id="takeaways" hidden>
         <h2 id="tk-title">Takeaways</h2>
-        <ul id="tk-list"></ul>
+        <div id="tk-list"></div>
         <p class="muted small">Written automatically from the figures below by fixed rules; nothing is added that isn't in the data.</p>
       </section>
 
