@@ -256,7 +256,13 @@ class AptList:
             elif re.match(r"apartment_list_vacancy_index_\d{4}_\d{2}\.csv$", name):
                 self.links["vacancy"] = max(self.links.get("vacancy", ""), u, key=lambda x: x.rsplit("/", 1)[-1])
         if not self.links:
-            M.log("Apartment List: no download links found on its data page (it may have changed); skipped")
+            # the page sometimes answers cloud servers (like GitHub's) without the links: use the last known ones
+            known = M.HERE / "aptlist_links.json"
+            if known.exists():
+                self.links = json.loads(known.read_text())
+            M.log(f"Apartment List: its data page (HTTP {status}, {len(body or b'')} bytes) listed no files; "
+                  + (f"using the last known files: {', '.join(u.rsplit('/', 1)[-1] for u in self.links.values())}"
+                     if self.links else "skipped"))
         return self.links
 
     def table(self, kind):

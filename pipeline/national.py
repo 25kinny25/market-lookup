@@ -305,6 +305,9 @@ def _rows_with_codes(obj):
             yield from _rows_with_codes(v)
 
 
+FREQ = {"annual": "a", "quarterly": "q", "monthly": "m", "semiannual": "sa", "weekly": "w", "daily": "d"}  # GeoFRED wants codes
+
+
 def geofred_family(example_id, region_type, dates):
     """{code: {date: value}} for the family that example_id belongs to, at the given dates."""
     key = (example_id, region_type, tuple(dates))
@@ -324,7 +327,7 @@ def geofred_family(example_id, region_type, dates):
     for d in dates:
         p = {"api_key": M.KEYS["fred"], "series_group": g["series_group"], "region_type": region_type,
              "date": d, "season": g.get("season", "NSA"), "units": g.get("units", ""),
-             "frequency": g.get("frequency", ""), "file_type": "json"}
+             "frequency": FREQ.get(str(g.get("frequency", "")).lower(), g.get("frequency", "")), "file_type": "json"}
         status, body = M.http(f"{base}/regional/data?" + urllib.parse.urlencode(p), timeout=180)
         try:
             payload = json.loads(body)
