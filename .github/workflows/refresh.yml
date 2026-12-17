@@ -1,0 +1,78 @@
+name: Refresh data and publish site
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"        # every Monday, 9:00 UTC (4–5 AM Eastern)
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Optional: CBSA/county codes to build for a quick test (space separated). Leave blank for the full national build."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install packages
+        run: pip install -r pipeline/requirements.txt
+
+      - name: Restore download cache
+        uses: actions/cache@v4
+        with:
+          path: pipeline/cache
+          key: pull-cache-${{ github.run_id }}
+          restore-keys: pull-cache-
+
+      - name: Pull all sources and build the site data
+        env:
+          CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY }}
+          BLS_API_KEY:    ${{ secrets.BLS_API_KEY }}
+          FRED_API_KEY:   ${{ secrets.FRED_API_KEY }}
+          HUD_API_TOKEN:  ${{ secrets.HUD_API_TOKEN }}
+          BEA_API_KEY:    ${{ secrets.BEA_API_KEY }}
+        run: |
+          if [ -n "${{ inputs.only }}" ]; then
+            python pipeline/national.py --only ${{ inputs.only }}
+          else
+            python pipeline/national.py
+          fi
+
+      - name: Keep the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: pipeline/build_log.txt
+          if-no-files-found: ignore
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

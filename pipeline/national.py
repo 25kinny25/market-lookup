@@ -1,0 +1,588 @@
+"""
+National build for the market lookup site.
+
+Pulls every metro and micro area, every county and the US from the same free sources as
+market_pull.py, but fetches each source in bulk (a handful of requests per source instead of
+one per place), then writes the static data the website reads:
+
+    site/data/search.json             every metro, county and town (place), for the search box
+    site/data/loc/<id>.json           one file per metro, county and the US: every metric with
+                                      its value, period, source and link, plus short histories
+    site/data/meta.json               metric definitions, build time, notes
+
+The website only ever asks two questions: "find places matching this text" and "give me this
+location". Here the answers are files built ahead of time. A live server (option B) answers the
+same two questions with the same JSON, built on demand by market_pull.py's per-place functions
+through location_json() below, so the page does not change.
+
+    python national.py                 full national build (takes a while the first time)
+    python national.py --only 12580 24003 24510   a few areas, for testing
+
+Keys come from config.ini or environment variables (CENSUS_API_KEY, BLS_API_KEY, FRED_API_KEY,
+HUD_API_TOKEN, BEA_API_KEY), exactly as in market_pull.py.
+"""
+
+import argparse
+import csv
+import datetime as dt
+import io
+import json
+import re
+import sys
+import time
+import urllib.parse
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import market_pull as M  # noqa: E402  (shared helpers, metric definitions and per-source maths)
+
+SITE = HERE.parent / "site"
+DATA = SITE / "data"
+
+SECTIONS = [  # how the website groups the metrics
+    ("People and households", ["pop_k", "pop_g5", "pop_cagr5", "pop_g1", "pop_accel", "net_mig_per1k", "intl_mig_per1k",
+                               "households_k", "hh_g5", "median_age", "age65_share", "ba_share", "ba_share_chg"]),
+    ("Jobs and industries", ["jobs_k", "job_g1", "job_g1_prior", "job_accel", "job_g5", "job_cagr", "unemp", "unemp_chg",
+                             "lfpr", "wfh_share", "office_jobs_g5", "office_jobs_share", "health_jobs_g5",
+                             "retail_jobs_g5", "industrial_jobs_g5", "leisure_jobs_g5", "estabs_g5", "gdp_cagr5"]),
+    ("Income and pay", ["med_hhi", "inc_g5_real", "pcpi", "pcpi_g5", "avg_pay", "avg_pay_g5_real"]),
+    ("Housing, rents and supply", ["renter_share", "rental_vacancy", "median_rent", "rent_g5_real", "rent_to_income",
+                                   "fmr_1br", "fmr_2br", "fmr_g1", "fmr_cagr5", "home_value", "hpi_g1", "hpi_cagr5",
+                                   "list_price", "list_price_g1", "inventory_g1", "rpp_housing", "permits_per1k",
+                                   "permits_per_new_hh"]),
+    ("Rates (US)", ["mortgage30", "mortgage30_chg", "treasury10"]),
+]
+
+BLIND_SPOTS = [
+    "Office, retail and industrial vacancy, rents and absorption (CoStar or broker market reports)",
+    "The commercial construction pipeline (permits here are housing units only)",
+    "Cap rates and sales comps",
+    "Submarket differences inside a metro or county",
+]
+
+
+def loc_id(geo):
+    return "us" if geo.level == "us" else f"{geo.level}-{geo.code}"
+
+
+# --------------------------------------------------------------------------- shared output shape
+
+def location_json(geo, records, ts_rows, parents=None):
+    """The JSON the website reads for one location. A live server returns exactly this."""
+    metrics = {}
+    for r in records:
+        if r["value"] is None:
+            continue
+        metrics[r["metric"]] = {"value": r["value"], "period": r["period"], "source": r["source"],
+                                "page": r["source_page"], "request": r["request"]}
+    series = {}
+    for t in ts_rows:
+        series.setdefault(t["series"], []).append([t["date"], t["value"]])
+    return {
+        "id": loc_id(geo), "name": geo.label, "level": geo.level, "code": geo.code,
+        "states": [M.FIPS_TO_ABBR.get(s, s) for s in geo.states],
+        "parents": parents or [], "counties": [f"county-{c}" for c in getattr(geo, "counties", [])],
+        "metrics": metrics, "series": series, "built": M.NOW.strftime("%Y-%m-%d %H:%M"),
+    }
+
+
+# --------------------------------------------------------------------------- universe
+
+def build_universe(pop, only=None):
+    geos, county_to_cbsa = [], {}
+    for r in pop.cbsa_list():
+        lsad = r["LSAD"]
+        name = r["NAME"]
+        sts = name.partition(",")[2].strip().split("-")
+        g = M.Geo(name, "cbsa", r["CBSA"], [M.STATES[s][0] for s in sts if s in M.STATES])
+        g.label = name + (" metro area" if lsad.startswith("Metro") else " micro area")
+        g.micro = lsad.startswith("Micro")
+        g.counties = pop.counties_of(r["CBSA"])
+        for c in g.counties:
+            county_to_cbsa[c] = r["CBSA"]
+        geos.append(g)
+    for r in pop.county_rows:
+        if r.get("SUMLEV") != "050":
+            continue
+        code = r["STATE"].zfill(2) + r["COUNTY"].zfill(3)
+        st = M.FIPS_TO_ABBR.get(code[:2])
+        if not st:
+            continue
+        g = M.Geo(f"{r['CTYNAME']}, {st}", "county", code, [code[:2]])
+        g.label = g.name
+        g.cbsa = county_to_cbsa.get(code)
+        geos.append(g)
+    if only:
+        keep = set(only)
+        geos = [g for g in geos if g.code in keep or (g.level == "county" and g.cbsa in keep)]
+    us = M.Geo("United States", "us", "00000", [])
+    us.label = "United States"
+    return geos + [us], county_to_cbsa
+
+
+def places_index(county_to_cbsa, cbsa_names, county_names):
+    """Every town and census-designated place, with the counties and metro it sits in."""
+    out = {}
+    for abbr, (fips, _) in M.STATES.items():
+        url = f"https://www2.census.gov/geo/docs/reference/codes2020/place_by_cou/st{fips}_{abbr.lower()}_place_by_county2020.txt"
+        body = M.cached(url, f"place_by_county_{fips}.txt", 3650)
+        if not body:
+            M.log(f"Places: could not load {url}")
+            continue
+        rows = list(csv.DictReader(io.StringIO(body.decode("latin-1")), delimiter="|"))
+        for r in rows:
+            pf = r.get("PLACEFP")
+            if not pf:
+                continue
+            key = fips + pf
+            county = fips + r["COUNTYFP"].zfill(3)
+            p = out.setdefault(key, {"name": f"{r['PLACENAME']}, {abbr}", "counties": []})
+            if county not in p["counties"]:
+                p["counties"].append(county)
+    items = []
+    for key, p in out.items():
+        cbsas = sorted({county_to_cbsa[c] for c in p["counties"] if c in county_to_cbsa})
+        items.append({"id": f"place-{key}", "name": p["name"], "type": "place",
+                      "go": [f"county-{c}" for c in p["counties"] if c in county_names] + [f"cbsa-{c}" for c in cbsas]})
+    return items
+
+
+# --------------------------------------------------------------------------- bulk fetchers (they replace market_pull's per-place calls)
+
+class BulkACS(M.ACS):
+    """ACS for every metro and county in a few requests per year; answers M.ACS.metrics() from memory."""
+
+    FOR = {"cbsa": "metropolitan statistical area/micropolitan statistical area:*", "county": "county:*", "us": "us:1"}
+
+    def __init__(self):
+        super().__init__()
+        self.store = {}  # (year, survey, level) -> {code: rec}
+        self.edu_store = {}
+
+    def bulk(self, year, survey, level, variables):
+        q = {"for": self.FOR[level]}
+        u = self.url(year, survey, q, variables)
+        status, body = M.http(u, timeout=300)
+        if status != 200 or not body:
+            return None, u
+        rows = json.loads(body)
+        head = rows[0]
+        out = {}
+        for r in rows[1:]:
+            rec = dict(zip(head, r))
+            if level == "cbsa":
+                code = rec[head[-1]]
+            elif level == "county":
+                code = rec["state"] + rec["county"]
+            else:
+                code = "00000"
+            out[code] = rec
+        return out, u
+
+    def load(self, year, survey, level):
+        key = (year, survey, level)
+        if key in self.store:
+            return self.store[key]
+        core, u = self.bulk(year, survey, level, self.CORE)
+        if core is None:
+            self.store[key] = ({}, u)
+            return self.store[key]
+        extra, _ = self.bulk(year, survey, level, self.EXTRA)
+        if extra is None:
+            extra = {}
+            for v in self.EXTRA:
+                one, _ = self.bulk(year, survey, level, [v])
+                if one is None:
+                    M.log(f"ACS {year} {survey}: variable {v} not available")
+                    continue
+                for code, rec in one.items():
+                    extra.setdefault(code, {})[v] = rec.get(v)
+        for code, rec in core.items():
+            rec.update({k: v for k, v in (extra.get(code) or {}).items() if k in self.EXTRA})
+        self.store[key] = (core, u)
+        M.log(f"ACS {year} {survey} {level}: {len(core)} areas")
+        return self.store[key]
+
+    def get(self, geo, year):
+        for survey in ("acs1", "acs5"):
+            data, u = self.load(year, survey, geo.level)
+            rec = data.get(geo.code)
+            if rec and (self.clean(rec.get("B19013_001E")) or 0) > 0:
+                rec = dict(rec)
+                gaps = [v for v in self.VARS if self.clean(rec.get(v)) is None]
+                if gaps and survey == "acs1":
+                    for y5 in (year, year - 1):
+                        d5, _ = self.load(y5, "acs5", geo.level)
+                        r5 = d5.get(geo.code) or {}
+                        for v in list(gaps):
+                            if self.clean(r5.get(v)) is not None:
+                                rec[v] = r5[v]
+                                gaps.remove(v)
+                        if not gaps:
+                            break
+                for k in list(rec):
+                    if k in self.VARS:
+                        rec[k] = self.clean(rec[k])
+                return rec, survey, self.page_url(year, survey, geo)
+        return None, None, None
+
+    def page_url(self, year, survey, geo):
+        return self.url(year, survey, self.geo_q(geo), self.CORE + self.EXTRA)
+
+    def education(self, geo, year, prefer=None):
+        order = sorted(self.EDU, key=lambda e: e[0] != prefer)
+        for label, nums_, den, sub in order:
+            for survey in ("acs1", "acs5"):
+                key = (year, survey, geo.level, label)
+                if key not in self.edu_store:
+                    vars_ = nums_ + ([den] if den else [])
+                    d, u = self.bulk(year, survey + sub, geo.level, vars_)
+                    self.edu_store[key] = (d or {}, u)
+                d, u = self.edu_store[key]
+                rec = d.get(geo.code)
+                if not rec:
+                    continue
+                vals = [self.clean(rec.get(v)) for v in nums_]
+                if None in vals:
+                    continue
+                if den:
+                    dv = self.clean(rec.get(den))
+                    if not dv:
+                        continue
+                    return sum(vals) / dv * 100, f"{label}, {survey}", self.url(year, survey + sub, self.geo_q(geo), vars_)
+                return vals[0], f"{label}, {survey}", self.url(year, survey + sub, self.geo_q(geo), vars_)
+        return None, None, None
+
+
+# QCEW: one file per industry holds every area, so ~25 industries x 3 years replace thousands of area files
+QCEW_CODES = ["10", "1013", "1021", "1022", "1023", "1024", "1026", "31-33", "42", "44-45", "48-49",
+              "51", "52", "53", "54", "55", "56", "62", "621", "622", "71", "72"]
+_qcew = {}  # year -> {area: [rows]}
+QCEW_KEEP = ("own_code", "industry_code", "annual_avg_emplvl", "avg_annual_pay", "annual_avg_estabs", "disclosure_code")
+
+
+def qcew_load_year(year):
+    if year in _qcew:
+        return _qcew[year]
+    by_area = {}
+    got = 0
+    for code in QCEW_CODES:
+        url = f"https://data.bls.gov/cew/data/api/{year}/a/industry/{code}.csv"
+        body = M.cached(url, f"qcew_ind_{year}_{code}.csv", 90 if year >= M.THIS_YEAR - 2 else 3650)
+        if not body:
+            continue
+        got += 1
+        for r in csv.DictReader(io.StringIO(body.decode("utf-8", "replace"))):
+            if r.get("own_code") not in ("0", "5"):
+                continue
+            by_area.setdefault(r["area_fips"], []).append({k: r.get(k) for k in QCEW_KEEP})
+    _qcew[year] = by_area
+    M.log(f"QCEW {year}: {got} of {len(QCEW_CODES)} industry files, {len(by_area)} areas")
+    return by_area
+
+
+def bulk_qcew_year(area, year):
+    rows = qcew_load_year(year).get(area)
+    return (rows or None), f"https://data.bls.gov/cew/data/api/{year}/a/area/{area}.csv"
+
+
+# FRED: GeoFRED returns one series family for every metro or county at one date
+_fred_bulk = {}
+
+
+def _rows_with_codes(obj):
+    """Every dict with a 'code' and a 'value' anywhere inside a GeoFRED payload."""
+    if isinstance(obj, dict):
+        if "code" in obj and "value" in obj:
+            yield obj
+        else:
+            for v in obj.values():
+                yield from _rows_with_codes(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _rows_with_codes(v)
+
+
+def geofred_family(example_id, region_type, dates):
+    """{code: {date: value}} for the family that example_id belongs to, at the given dates."""
+    key = (example_id, region_type, tuple(dates))
+    if key in _fred_bulk:
+        return _fred_bulk[key]
+    out = {}
+    base = "https://api.stlouisfed.org/geofred"
+    q = {"series_id": example_id, "api_key": M.KEYS["fred"], "file_type": "json"}
+    status, body = M.http(f"{base}/series/group?" + urllib.parse.urlencode(q))
+    try:
+        g = json.loads(body)["series_group"]
+        g = g[0] if isinstance(g, list) else g
+    except Exception:
+        M.log(f"GeoFRED: no series group for {example_id}")
+        _fred_bulk[key] = out
+        return out
+    for d in dates:
+        p = {"api_key": M.KEYS["fred"], "series_group": g["series_group"], "region_type": region_type,
+             "date": d, "season": g.get("season", "NSA"), "units": g.get("units", ""),
+             "frequency": g.get("frequency", ""), "file_type": "json"}
+        status, body = M.http(f"{base}/regional/data?" + urllib.parse.urlencode(p), timeout=180)
+        try:
+            payload = json.loads(body)
+        except Exception:
+            continue
+        for r in _rows_with_codes(payload):  # {"meta": {..., "data": {date: [rows]}}}, parsed defensively
+            v = M.num(r.get("value"))
+            if v is not None:
+                out.setdefault(str(r.get("code")).zfill(5), {})[d] = v
+    M.log(f"GeoFRED {example_id.rstrip('0123456789QA')} {region_type}: {len(out)} areas")
+    _fred_bulk[key] = out
+    return out
+
+
+def months_back(d, n):
+    y, m = int(d[:4]), int(d[5:7])
+    t = y * 12 + m - 1 - n
+    return f"{t // 12:04d}-{t % 12 + 1:02d}-01"
+
+
+FRED_FAMILIES = {  # prefix -> (example series for a metro, for a county)
+    "ATNHPIUS": ("ATNHPIUS12580Q", "ATNHPIUS24005A"),
+    "MEDLISPRI": ("MEDLISPRI12580", "MEDLISPRI24005"),
+    "ACTLISCOU": ("ACTLISCOU12580", "ACTLISCOU24005"),
+    "RPPSERVERENT": ("RPPSERVERENT12580", None),
+}
+
+
+def bulk_fred_obs_factory(per_series):
+    def fred_obs(sid, start="2014-01-01"):
+        m = re.match(r"^([A-Z]+?)(\d{5})([QA]?)$", sid)
+        if m and m.group(1) in ("QGMP", "REALGDPALL"):
+            return None, f"https://fred.stlouisfed.org/series/{sid}"  # GDP comes from BEA in bulk instead
+        if not m or m.group(1) not in FRED_FAMILIES:
+            return per_series(sid, start)  # US series: one request each
+        prefix, code, suffix = m.groups()
+        level = "county" if CURRENT.get("level") == "county" else "msa"
+        example = FRED_FAMILIES[prefix][0 if level == "msa" else 1]
+        if not example:
+            return None, f"https://fred.stlouisfed.org/series/{sid}"
+        if example not in LATEST:
+            pts, _ = per_series(example, f"{M.THIS_YEAR - 3}-01-01")
+            LATEST[example] = pts[-1][0] if pts else None
+        last = LATEST[example]
+        if not last:
+            return None, f"https://fred.stlouisfed.org/series/{sid}"
+        dates = [months_back(last, 60), months_back(last, 12), last]
+        fam = geofred_family(example, level, dates)
+        if not fam:  # GeoFRED unavailable for this family: one request per series instead (slower, same data)
+            return per_series(sid, start)
+        vals = fam.get(code)
+        if not vals:
+            return None, f"https://fred.stlouisfed.org/series/{sid}"
+        return sorted((d, v) for d, v in vals.items()), f"https://fred.stlouisfed.org/series/{sid}"
+    return fred_obs
+
+
+LATEST = {}
+CURRENT = {}
+
+
+# HUD: one request per state per year returns every metro and county rent area in that state
+_hud = {}  # year or None -> {"metro": {cbsa: rec}, "county": {fips5: rec}}
+
+
+def hud_year(year):
+    if year in _hud:
+        return _hud[year]
+    out = {"metro": {}, "county": {}, "year": None}
+    for abbr in M.STATES:
+        d, _ = M.hud_get(f"statedata/{abbr}" + (f"?year={year}" if year else ""))
+        if not d:
+            continue
+        data = d.get("data", d)
+        out["year"] = out["year"] or M.num(data.get("year"))
+        for r in data.get("metroareas", []) or []:
+            mm = re.match(r"METRO(\d{5})M(\d{5})", r.get("code", ""))
+            if mm:
+                out["metro"][mm.group(1)] = r
+            else:
+                mm = re.match(r"METRO(\d{5})", r.get("code", ""))
+                if mm:
+                    out["metro"].setdefault(mm.group(1), r)  # split metro: first HUD area listed
+        for r in data.get("counties", []) or []:
+            f = str(r.get("fips_code", ""))[:5]
+            if f:
+                out["county"][f] = r
+    M.log(f"HUD FY{out['year']}: {len(out['metro'])} metro areas, {len(out['county'])} counties")
+    _hud[year] = out
+    return out
+
+
+def bulk_hud_metrics(geo, add):
+    if not M.KEYS.get("hud") or geo.level == "us":
+        return
+    now = hud_year(None)
+    yr = int(now["year"]) if now["year"] else None
+    kind = "metro" if geo.level == "cbsa" else "county"
+    r = now[kind].get(geo.code)
+    if not r:
+        return
+    url = "https://www.huduser.gov/portal/datasets/fmr.html"
+    two, one = M.num(r.get("Two-Bedroom")), M.num(r.get("One-Bedroom"))
+    add("fmr_2br", two, f"FY{yr}", url)
+    add("fmr_1br", one, f"FY{yr}", url)
+    hist = [(yr, two)]
+    if yr:
+        for back in (1, 5):
+            old = hud_year(yr - back)[kind].get(geo.code)
+            o2 = M.num(old.get("Two-Bedroom")) if old else None
+            hist.append((yr - back, o2))
+            if back == 1:
+                add("fmr_g1", M.pct(two, o2), f"FY{yr - 1} to FY{yr}", url)
+            else:
+                add("fmr_cagr5", M.cagr(two, o2, 5), f"FY{yr - 5} to FY{yr}", url)
+    M.ts_add(geo, "HUD Fair Market Rent, 2-bedroom", sorted(hist), "HUD")
+
+
+# BEA: one request per table line for all counties (and one for all metros)
+_bea = {}
+
+
+SINGLE_BEA = M.bea_values
+
+
+def bulk_bea_values(table, line, geofips, years):
+    """Same answer as market_pull.bea_values, served from one all-counties or all-metros request."""
+    codes = geofips.split(",")
+    if codes == ["00000"]:
+        kind = "US"
+    elif len(codes) == 1 and CURRENT.get("level") == "cbsa":
+        kind = "MSA"
+    else:
+        kind = "COUNTY"
+    key = (table, line, kind)
+    if key not in _bea:
+        _bea[key] = SINGLE_BEA(table, line, "00000" if kind == "US" else kind, years)
+    vals, url, err = _bea[key]
+    return {c: vals[c] for c in codes if vals and c in vals}, url, err
+
+
+
+
+# --------------------------------------------------------------------------- build
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", nargs="*", help="CBSA or county codes to build (testing)")
+    a = ap.parse_args()
+
+    M.KEYS = M.load_keys()
+    M.CACHE = HERE / "cache"
+    for need in ("bls", "census"):
+        if not M.KEYS[need]:
+            M.log(f"Missing {need} key: the national build needs it")
+
+    print("Loading universe...", flush=True)
+    pop = M.PopEst()
+    geos, county_to_cbsa = build_universe(pop, a.only)
+    for g in geos:
+        g.typed = g.label
+    print(f"{sum(g.level == 'cbsa' for g in geos)} metro/micro areas, {sum(g.level == 'county' for g in geos)} counties", flush=True)
+
+    # swap market_pull's per-place fetchers for bulk ones; the maths stays shared
+    per_series_fred = M.fred_obs
+    M.fred_obs = bulk_fred_obs_factory(per_series_fred)
+    M.qcew_year = bulk_qcew_year
+    M.hud_metrics = bulk_hud_metrics
+    M.bea_values = bulk_bea_values
+
+    acs = BulkACS()
+
+    print("Pulling BLS series...", flush=True)
+    ids = ["CUUR0000SA0"]
+    for g in geos:
+        if g.level == "cbsa" and getattr(g, "micro", False):
+            ids += [f"LAUMC{st}{g.code}00000003" for st in g.states]
+        else:
+            ids += M.ces_ids(g) + M.laus_ids(g)
+    bls = M.bls_series(sorted(set(ids)), 2019, M.THIS_YEAR)
+    cpi = M.annual(bls.get("CUUR0000SA0", []))
+    M.qcew_metrics.cpi = cpi
+    for g in geos:  # micro areas use LAUS "MC" codes
+        if getattr(g, "micro", False):
+            g_ids = [f"LAUMC{st}{g.code}00000003" for st in g.states]
+            for i, sid in enumerate(g_ids):
+                if sid in bls:
+                    bls[M.laus_ids(g)[i]] = bls[sid]
+    M.bls_metrics.cap = {}
+    for kind, idf in (("ces", M.ces_ids), ("laus", M.laus_ids)):
+        lasts = sorted(M.latest_month(bls[s])[0][:2] for g in geos if g.level == "cbsa" and not getattr(g, "micro", False)
+                       for s in idf(g)[:1] if s in bls and M.latest_month(bls[s])[0])
+        if lasts:
+            M.bls_metrics.cap[kind] = lasts[len(lasts) // 2]  # the month most metros have reached
+
+    yrs = [y for y in range(M.THIS_YEAR - 1, M.THIS_YEAR - 4, -1)
+           if any(r.get("own_code") == "5" for r in (qcew_load_year(y).get("C1258") or qcew_load_year(y).get("C3562") or []))]
+    M.qcew_metrics.detail_year = yrs[0] if yrs else None
+    permits = M.Permits()
+
+    DATA.mkdir(parents=True, exist_ok=True)
+    (DATA / "loc").mkdir(exist_ok=True)
+    names = {loc_id(g): g.label for g in geos}
+    search = []
+    t0 = time.time()
+    for i, g in enumerate(geos):
+        records, M.TS[:] = [], []
+        employment = []
+        CURRENT["level"] = g.level
+
+        def add(metric, value, period, url, g=g):
+            label, unit, source, page = M.METRICS[metric]
+            records.append({"location": g.label, "typed_as": g.label, "geo_level": g.level, "geo_code": g.code,
+                            "metric": metric, "label": label, "value": None if value is None else round(value, 3),
+                            "unit": unit, "period": period, "source": source, "source_page": page,
+                            "request": M.redact(url or ""), "retrieved": M.NOW.strftime("%Y-%m-%d %H:%M")})
+
+        for step, fn in (("population", lambda: pop.metrics(g, add)),
+                         ("ACS", lambda: acs.metrics(g, add, cpi)),
+                         ("BLS", lambda: M.bls_metrics(g, add, bls, employment)),
+                         ("QCEW", lambda: M.qcew_metrics(g, add)),
+                         ("permits", lambda: permits.metrics(g, add, acs)),
+                         ("FRED", lambda: M.fred_metrics(g, add)),
+                         ("HUD", lambda: M.hud_metrics(g, add)),
+                         ("BEA", lambda: M.bea_metrics(g, add))):
+            try:
+                fn()
+            except Exception as e:
+                M.log(f"{g.label}: {step} failed: {e}")
+        seen = {}
+        for r in records:
+            seen[r["metric"]] = r
+        parents = []
+        if g.level == "county" and getattr(g, "cbsa", None):
+            parents = [f"cbsa-{g.cbsa}"]
+        doc = location_json(g, list(seen.values()), list(M.TS), parents)
+        (DATA / "loc" / f"{doc['id']}.json").write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
+        if g.level != "us":
+            search.append({"id": doc["id"], "name": g.label, "type": "metro" if g.level == "cbsa" else "county",
+                           "go": [doc["id"]] + parents})
+        if i % 100 == 0:
+            print(f"  {i + 1}/{len(geos)} {g.label} ({time.time() - t0:.0f}s)", flush=True)
+
+    print("Building town lookup...", flush=True)
+    county_names = {g.code: g.label for g in geos if g.level == "county"}
+    places = places_index(county_to_cbsa, {}, county_names)
+    known = set(names)
+    for p in places:
+        p["go"] = [x for x in p["go"] if x in known]
+        if p["go"]:
+            search.append(p)
+    (DATA / "search.json").write_text(json.dumps(search, separators=(",", ":")), encoding="utf-8")
+    meta = {"built": M.NOW.strftime("%Y-%m-%d %H:%M"),
+            "metrics": {k: {"label": v[0], "unit": v[1], "source": v[2], "page": v[3]} for k, v in M.METRICS.items()},
+            "sections": SECTIONS, "blind_spots": BLIND_SPOTS, "notes": M.LOG[-200:]}
+    (DATA / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
+    (HERE / "build_log.txt").write_text("\n".join(M.LOG), encoding="utf-8")
+    print(f"Done: {len(geos)} locations, {len(search)} search entries, in {time.time() - t0:.0f}s", flush=True)
+
+
+if __name__ == "__main__":
+    main()

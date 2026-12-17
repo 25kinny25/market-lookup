@@ -1,0 +1,7 @@
+pipeline/cache/
+pipeline/config.ini
+pipeline/output/
+pipeline/build_log.txt
+site/data/
+__pycache__/
+*.pyc

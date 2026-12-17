@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Market lookup</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Market lookup</h1>
+    <p class="sub">Type any US town, county or metro. You get its county and metro side by side with the US, every number from free government data with its source and date.</p>
+    <div class="searchbox">
+      <input id="q" type="search" placeholder="e.g. Annapolis, MD" autocomplete="off" aria-label="Search for a location">
+      <ul id="suggest" role="listbox" hidden></ul>
+    </div>
+    <p class="hint">Pick a result to show it. Use <b>+ Compare</b> on a result to add it as another column.</p>
+  </header>
+
+  <main>
+    <section id="empty" class="panel">
+      <p>Start by searching for a location above.</p>
+    </section>
+
+    <section id="result" hidden>
+      <div class="result-head">
+        <h2 id="title"></h2>
+        <div class="actions">
+          <button id="csv" type="button">Download CSV</button>
+          <button id="clear" type="button">Clear</button>
+        </div>
+      </div>
+      <p id="context" class="muted"></p>
+      <div class="tablewrap">
+        <table id="table"></table>
+      </div>
+      <p class="muted small">Hover or tap a number for its period. The source link in each row opens the publisher's page; the request behind every number is in the CSV.</p>
+    </section>
+
+    <section class="panel" id="blind">
+      <h2>What this can't tell you</h2>
+      <p>These numbers show whether the demand drivers are there. They don't show whether a deal works. Free government data doesn't cover:</p>
+      <ul id="blindlist"></ul>
+    </section>
+  </main>
+
+  <footer>
+    <p id="built" class="muted small"></p>
+    <p class="muted small">Sources: Census (population estimates, ACS, building permits), BLS (CES, LAUS, QCEW, CPI), BEA, FRED (FHFA, Realtor.com, BEA price parities, Freddie Mac, Treasury) and HUD Fair Market Rents.</p>
+  </footer>
+
+  <script src="config.js"></script>
+  <script src="api.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
