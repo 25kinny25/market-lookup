@@ -123,8 +123,22 @@ class CMBS:
                     city = S.PLACE_SUFFIX.sub("", r["PLACENAME"]).strip().lower()
                     self.by_city.setdefault((abbr, city), fips + r["COUNTYFP"].zfill(3))  # first county of a split city
         self.unplaced = 0
+        # ZIP -> county from the Census ZCTA-to-county file (the county holding most of the ZIP's land)
+        self.by_zip = {}
+        url = "https://www2.census.gov/geo/docs/maps-data/data/rel2020/zcta520/tab20_zcta520_county20_natl.txt"
+        body = M.cached(url, "zcta_county_2020.txt", 3650)
+        best = {}
+        for r in csv.DictReader(io.StringIO((body or b"").decode("utf-8-sig", "replace")), delimiter="|"):
+            z, c, a = r.get("GEOID_ZCTA5_20"), r.get("GEOID_COUNTY_20"), M.num(r.get("AREALAND_PART")) or 0
+            if z and c and a > best.get(z, (0, None))[0]:
+                best[z] = (a, c)
+        self.by_zip = {z: c for z, (a, c) in best.items()}
+        M.log(f"CMBS: ZIP-to-county file {'loaded, ' + str(len(self.by_zip)) + ' ZIPs' if self.by_zip else 'not available; using county names'}")
 
-    def _place(self, state, county, city):
+    def _place(self, state, county, city, zipc=""):
+        z = re.sub(r"\D", "", zipc or "")[:5]
+        if len(z) == 5 and z in self.by_zip:
+            return self.by_zip[z]  # the ZIP is the most reliable field: county names are typed by hand
         st = (state or "").strip().upper()
         code = self.by_name.get((st, _norm_county(county)))
         if not code and county and "city" not in county.lower():
@@ -196,7 +210,7 @@ class CMBS:
             for ch in asset:
                 tag = strip(ch.tag)
                 if tag == "property":
-                    props.append({strip(x.tag): (x.text or "").strip() for x in ch})
+                    props.append({strip(x.tag): " ".join((x.text or "").split()) for x in ch})
                 else:
                     loan[tag] = (ch.text or "").strip()
             bal = M.num(loan.get("reportPeriodEndActualBalanceAmount")) or M.num(loan.get("reportPeriodEndScheduledLoanBalanceAmount"))
@@ -211,7 +225,7 @@ class CMBS:
             status = loan.get("paymentStatusLoanCode", "")
             for p, v in zip(props, vals):
                 share = v / tot if tot else 1 / len(props)
-                code = self._place(p.get("propertyState"), p.get("propertyCounty"), p.get("propertyCity"))
+                code = self._place(p.get("propertyState"), p.get("propertyCounty"), p.get("propertyCity"), p.get("propertyZip"))
                 if not code:
                     self.unplaced += 1
                     continue
@@ -231,7 +245,20 @@ class CMBS:
             return None
         counties = [g.code] if g.level == "county" else list(getattr(g, "counties", [])) if g.level == "cbsa" else \
             list(self.props) if g.level == "us" else []
-        ps = [p for c in counties for p in self.props.get(c, [])]
+        # one property can back pieces of the same loan in several trusts (pari passu notes): count it once
+        merged = {}
+        for c in counties:
+            for p in self.props.get(c, []):
+                k = (p["name"].strip().lower(), p["city"].strip().lower(), p["type"])
+                if k in merged and p["name"].strip():
+                    m = merged[k]
+                    m["bal"] += p["bal"]
+                    m["trust"] += "; " + p["trust"]
+                    if p["status"] in DELINQUENT:
+                        m["status"] = p["status"]
+                else:
+                    merged[k if p["name"].strip() else (id(p),)] = dict(p)
+        ps = list(merged.values())
         per = f"loans reported through {self.period} by {self.n_trusts} CMBS trusts"
         add("cmbs_n", len(ps), per, PAGE)
         if not ps:
@@ -256,5 +283,5 @@ class CMBS:
         return [{"name": p["name"], "city": p["city"], "type": p["type"], "bal": round(p["bal"]),
                  "occ": None if p["occ"] is None else round(p["occ"], 1),
                  "dscr": None if p["dscr"] is None else round(p["dscr"], 2),
-                 "status": STATUS.get(p["status"], p["status"] or "n/a"), "tenant": p["tenant"],
+                 "status": STATUS.get(p["status"], p["status"] or "Not reported"), "tenant": p["tenant"],
                  "trust": p["trust"], "url": p["url"]} for p in top]
