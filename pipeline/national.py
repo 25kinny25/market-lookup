@@ -619,6 +619,9 @@ class CityZillow:
                 S._series_metrics(add, pts, kind, S.ZILLOW_PAGE)
 
 
+ACS_SRC = ("Census American Community Survey 5-year", "https://www.census.gov/programs-surveys/acs")
+
+
 def build_towns(acs, cpi, cm, places, built_ids, rank_pool, peers, pop_vintage):
     """A page for every town or census-designated place with at least TOWN_MIN_POP people (ACS 5-year), with its
     own Census figures, population estimates (incorporated towns), Zillow values and rents, and CMBS loans; the
@@ -632,6 +635,11 @@ def build_towns(acs, cpi, cm, places, built_ids, rank_pool, peers, pop_vintage):
     if not yr:
         M.log("Towns: no ACS 5-year place data; town pages skipped")
         return {}
+    try:  # the 5-year survey five years earlier, for growth in places without yearly estimates
+        old = acs.load(yr - 5, "acs5", "place")[0] or {}
+    except Exception as e:  # noqa: BLE001
+        old = {}
+        M.log(f"Towns: ACS {yr - 5} place data failed: {e}")
     big = {code for code, rec in data.items() if (acs.clean(rec.get("B01003_001E")) or 0) >= TOWN_MIN_POP}
     # population estimates for incorporated places
     est, est_url = {}, None
@@ -660,10 +668,12 @@ def build_towns(acs, cpi, cm, places, built_ids, rank_pool, peers, pop_vintage):
         g.label = name
         records, M.TS[:] = [], []
 
-        def add(metric, value, period, url, g=g):
+        def add(metric, value, period, url, g=g, src=None):
             if metric not in M.METRICS:
                 return
             label, unit, source, page = M.METRICS[metric]
+            if src:
+                source, page = src
             records.append({"location": g.label, "typed_as": g.label, "geo_level": "place", "geo_code": g.code,
                             "metric": metric, "label": label, "value": None if value is None else round(value, 3),
                             "unit": unit, "period": period, "source": source, "source_page": page,
@@ -686,7 +696,13 @@ def build_towns(acs, cpi, cm, places, built_ids, rank_pool, peers, pop_vintage):
         else:  # census-designated places (e.g. Towson) get no yearly estimate: use the 5-year survey
             pa = acs.clean(rec.get("B01003_001E"))
             add("pop_k", pa / 1000 if pa else None, f"{yr - 4}-{yr} ACS 5-year (no yearly estimate for unincorporated places)",
-                acs.page_url(yr, "acs5", g))
+                acs.page_url(yr, "acs5", g), src=ACS_SRC)
+            # 5-year change from two non-overlapping 5-year surveys; a jump over 30% usually means the Census
+            # redrew the place's boundary (CDPs were redrawn for 2020), so it is left blank rather than shown
+            pb = acs.clean((old.get(code) or {}).get("B01003_001E"))
+            if pa and pb and abs(pa / pb - 1) <= 0.30:
+                add("pop_g5", M.pct(pa, pb), f"ACS {yr - 9}-{yr - 5} to {yr - 4}-{yr} (5-year surveys; no yearly estimate for unincorporated places)",
+                    acs.page_url(yr, "acs5", g), src=ACS_SRC)
         try:
             zc.metrics(name.rsplit(", ", 1)[0].split(" (")[0], st_abbr, add)
         except Exception as e:  # noqa: BLE001
