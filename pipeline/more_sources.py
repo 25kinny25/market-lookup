@@ -437,6 +437,12 @@ class NRI:
                 self.url = url
                 break
         if not body:
+            local = M.CACHE.parent / "NRI_Table_Counties.zip"  # a copy uploaded to the repo by hand (FEMA blocks robots)
+            if local.exists():
+                body = local.read_bytes()
+                self.url = "https://hazards.fema.gov/nri/data-resources"
+                M.log(f"FEMA NRI: using the copy uploaded to the repo ({local.name}); re-upload when FEMA releases a new version")
+        if not body:
             M.log("FEMA NRI: could not download the county table; skipped")
             return
         try:
