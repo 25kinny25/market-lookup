@@ -37,6 +37,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import market_pull as M  # noqa: E402  (shared helpers, metric definitions and per-source maths)
 import market_sources as S  # noqa: E402  (Zillow, Redfin, Apartment List)
+import more_sources as X  # noqa: E402  (BDS, CBP, QWI, IRS, USAspending, FEMA)
 
 SITE = HERE.parent / "site"
 DATA = SITE / "data"
@@ -64,19 +65,19 @@ SECTIONS = [  # how the website groups the metrics: demand, supply, pricing, ris
 
 LENSES = {  # property type -> the key numbers to lead with, and the sections to show first
     "Office": {"key": ["office_jobs_g5", "office_jobs_g10", "office_jobs_share", "job_g1", "job_g10", "unemp",
-                       "ba_share", "wfh_share", "fed_jobs_share", "fed_lease_ksf", "fed_lease_exp24_share", "top_lq"],
+                       "ba_share", "wfh_share", "fed_jobs_share", "fed_lease_ksf", "fed_lease_exp24_share", "top_lq", "qwi_office_hire_rate", "cbp_office_estabs_g5", "fed_contracts_pc"],
                "sections": ["Demand: jobs", "Risk", "Federal government leases (GSA)", "Demand: income"]},
     "Medical office": {"key": ["health_jobs_g5", "health_jobs_g10", "age65_share", "pop_g5", "pop_g10", "net_mig_per1k",
-                               "med_hhi", "pcpi_g5_real", "job_g1", "unemp", "fed_lease_ksf", "hh_g5"],
+                               "med_hhi", "pcpi_g5_real", "job_g1", "unemp", "fed_lease_ksf", "hh_g5", "cbp_med_per10k", "cbp_med_estabs_g5"],
                        "sections": ["Demand: people and households", "Demand: jobs", "Demand: income"]},
     "Retail": {"key": ["med_hhi", "inc_g5_real", "pcpi_g5_real", "pop_g5", "pop_g10", "hh_g5", "households_k",
-                       "retail_jobs_g5", "job_g1", "unemp", "permits_g5", "rpp_all"],
+                       "retail_jobs_g5", "job_g1", "unemp", "permits_g5", "rpp_all", "irs_in_agi", "irs_net_agi", "bds_net_rate"],
                "sections": ["Demand: income", "Demand: people and households", "Supply: housing construction"]},
     "Industrial": {"key": ["industrial_jobs_g5", "job_g1", "job_g10", "unemp", "pop_g5", "gdp_cagr5", "estabs_g5",
-                           "avg_pay", "lfpr", "top_lq", "net_mig_per1k", "permits_g5"],
+                           "avg_pay", "lfpr", "top_lq", "net_mig_per1k", "permits_g5", "bds_net_rate", "nri_eal_rate"],
                    "sections": ["Demand: jobs", "Risk", "Demand: people and households"]},
     "Multifamily": {"key": ["zori", "zori_g1", "al_vacancy", "rental_vacancy", "renter_share", "rent_to_income",
-                            "permits_units", "permits_mf_share", "permits_per_new_hh", "hh_g5", "job_g1", "med_hhi"],
+                            "permits_units", "permits_mf_share", "permits_per_new_hh", "hh_g5", "job_g1", "med_hhi", "irs_net_agi", "qwi_hire_rate"],
                     "sections": ["Pricing: rents", "Supply: housing construction", "Demand: people and households"]},
 }
 
@@ -96,6 +97,13 @@ BLIND_SPOTS = [  # what free data can't tell you, and where a user would get it
     {"item": "Tenant names, lease expirations and occupancy by building",
      "where": "CoStar or Reonomy, building owners and local brokers. GSA's federal leases are the only free tenant list "
               "and are included above"},
+    {"item": "Office use and return-to-office (badge swipes, foot traffic)",
+     "where": "Placer.ai Office Index (free monthly article after free sign-up, large metros only) and the Kastle Back to "
+              "Work Barometer (10 large metros; for Baltimore use Washington, DC as the nearest proxy)"},
+    {"item": "Business-address vacancy by census tract (the closest free proxy for commercial vacancy)",
+     "where": "HUD-USPS vacancy data, free with a HUD USER account approved for it (not yet included here)"},
+    {"item": "Loan performance and distress: occupancy, NOI, DSCR and watchlists on securitized loans",
+     "where": "CMBS monthly filings on SEC EDGAR (free, planned for a later version), or Trepp and MSCI (paid)"},
     {"item": "Submarket differences inside a county or metro (e.g. Towson vs Hunt Valley)",
      "where": "Broker submarket reports; ZIP-level Census and Zillow data can help for residential demand"},
 ]
@@ -106,7 +114,9 @@ def step_of(source):
     for key, step in (("Population Estimates", "population"), ("ACS", "ACS"), ("QCEW", "QCEW"), ("Current Employment", "BLS"),
                       ("Unemployment", "BLS"), ("Consumer Price", "BLS"), ("Building Permits", "permits"), ("HUD", "HUD"),
                       ("BEA Regional (", "BEA"), ("GDP by county", "BEA"), ("via FRED", "FRED"), ("Zillow", "Zillow"),
-                      ("Redfin", "Redfin"), ("Apartment List", "Apartment List"), ("GSA", "GSA")):
+                      ("Redfin", "Redfin"), ("Apartment List", "Apartment List"), ("GSA", "GSA"),
+                      ("Business Dynamics", "BDS"), ("County Business Patterns", "CBP"), ("Workforce Indicators", "QWI"),
+                      ("IRS SOI", "IRS"), ("USAspending", "USAspending"), ("FEMA", "FEMA")):
         if key in source:
             return step
     return ""
@@ -610,6 +620,13 @@ def main():
         pass  # their metrics sit inside the pricing and GSA sections above
         company = S.company_metrics
 
+    print("Pulling BDS, County Business Patterns, QWI, IRS migration, USAspending and FEMA...", flush=True)
+    X.register()
+    for sec, keys in SECTIONS:
+        keys.extend(k for k in X.SECTION_ADDS.get(sec, []) if k not in keys)
+    BETTER.update(X.BETTER)
+    more = X.loaders(sorted({s for g in geos for s in g.states}))
+
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / "loc").mkdir(exist_ok=True)
     names = {loc_id(g): g.label for g in geos}
@@ -638,14 +655,16 @@ def main():
                          ("FRED", lambda: M.fred_metrics(g, add)),
                          ("HUD", lambda: M.hud_metrics(g, add)),
                          ("BEA", lambda: M.bea_metrics(g, add)),
-                         ("Zillow, Redfin and Apartment List", lambda: company and company(g, add))):
+                         ("Zillow, Redfin and Apartment List", lambda: company and company(g, add)),
+                         ("more", lambda: X.metrics(more, g, add, next((r["value"] for r in records
+                                                                      if r["metric"] == "pop_k"), None)))):
             try:
                 fn()
             except Exception as e:
                 M.log(f"{g.label}: {step} failed: {e}")
                 failed[step] = str(e)[:160]
         for line in M.LOG[log_mark:]:  # company sources fail one at a time without raising
-            mm = re.match(re.escape(g.label) + r": (Zillow|Redfin|AptList|FederalLeases) failed: (.*)", line.strip())
+            mm = re.match(re.escape(g.label) + r": (Zillow|Redfin|AptList|FederalLeases|BDS|CBP|QWI|IRS|USAspending|FEMA) failed: (.*)", line.strip())
             if mm:
                 failed[{"AptList": "Apartment List", "FederalLeases": "GSA"}.get(mm.group(1), mm.group(1))] = mm.group(2)[:160]
         seen = {}

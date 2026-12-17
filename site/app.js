@@ -48,7 +48,7 @@
     const sign = (x, s) => (signed && x > 0 ? "+" : "") + s;
     const n1 = (x) => (Math.abs(x) < 0.05 ? 0 : x).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     if (Math.abs(v) < 0.05 && ["%", "%/yr", "pts"].includes(unit)) v = 0;
-    const money = (x) => (Math.abs(x) >= 1e6 ? "$" + (x / 1e6).toFixed(2) + "M" : "$" + Math.round(x).toLocaleString("en-US"));
+    const money = (x) => (Math.abs(x) >= 1e9 ? "$" + (x / 1e9).toFixed(2) + "B" : Math.abs(x) >= 1e6 ? "$" + (x / 1e6).toFixed(2) + "M" : "$" + Math.round(x).toLocaleString("en-US"));
     switch (unit) {
       case "%": return sign(v, n1(v) + "%");
       case "%/yr": return sign(v, n1(v) + "%/yr");
@@ -76,7 +76,7 @@
       const d = v - u;
       return { d: Math.abs(d) < 0.05 ? 0 : d, text: (d > 0 ? "+" : "") + d.toFixed(1) + (unit === "years" ? " yrs" : "") };
     }
-    if (["count", "thousand sq ft", "thousands"].includes(unit) || !u) return null; // sizes aren't comparable to the US
+    if (["count", "thousand sq ft", "thousands"].includes(unit) || ["fed_contracts", "irs_net_agi"].includes(k) || !u) return null; // sizes aren't comparable to the US
     const d = (v / u - 1) * 100;
     return { d: Math.abs(d) < 0.5 ? 0 : d, text: Math.abs(d) < 0.5 ? "same" : (d > 0 ? "+" : "") + Math.round(d) + "%" };
   }

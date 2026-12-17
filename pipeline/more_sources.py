@@ -1,0 +1,455 @@
+"""More free government sources for the national build, each pulled in bulk once and then answered from memory:
+
+  Census Business Dynamics Statistics (BDS)  business openings and closings
+  Census County Business Patterns (CBP)      establishment counts: professional services, finance, doctors' offices
+  Census Quarterly Workforce Indicators (QWI) hiring and turnover, all private and office-using industries
+  IRS SOI county-to-county migration          income of people moving in and out
+  USAspending.gov                             federal contract dollars by place of performance
+  FEMA National Risk Index                    natural hazard risk and expected annual building losses
+
+Each loader logs and gives up quietly on failure, so one source never breaks the build. A metro is built from
+its counties where the source has no metro level (IRS, USAspending, FEMA).
+"""
+import csv
+import io
+import json
+import re
+import zipfile
+
+import market_pull as M
+
+CENSUS = "https://api.census.gov/data"
+METRO_FOR = "metropolitan statistical area/micropolitan statistical area:*"
+
+METRICS = {
+    "bds_entry_rate": ("Business openings: new establishments as % of all (BDS)", "%", "Census Business Dynamics Statistics",
+                       "https://www.census.gov/programs-surveys/bds.html"),
+    "bds_exit_rate": ("Business closings: establishments closed as % of all (BDS)", "%", "Census Business Dynamics Statistics",
+                      "https://www.census.gov/programs-surveys/bds.html"),
+    "bds_net_rate": ("Net business formation: openings minus closings (BDS)", "pts", "Census Business Dynamics Statistics",
+                     "https://www.census.gov/programs-surveys/bds.html"),
+    "cbp_office_estabs_g5": ("Office-using establishments (finance, professional services, information), 5-year change",
+                             "%", "Census County Business Patterns", "https://www.census.gov/programs-surveys/cbp.html"),
+    "cbp_med_estabs": ("Doctors', dentists' and other health practitioners' offices", "count",
+                       "Census County Business Patterns", "https://www.census.gov/programs-surveys/cbp.html"),
+    "cbp_med_per10k": ("Health practitioners' offices per 10,000 residents", "per 10,000",
+                       "Census County Business Patterns", "https://www.census.gov/programs-surveys/cbp.html"),
+    "cbp_med_estabs_g5": ("Health practitioners' offices, 5-year change", "%", "Census County Business Patterns",
+                          "https://www.census.gov/programs-surveys/cbp.html"),
+    "qwi_hire_rate": ("Hiring rate: private hires over the last 4 quarters as % of jobs (QWI)", "%",
+                      "Census Quarterly Workforce Indicators", "https://www.census.gov/data/developers/data-sets/qwi.html"),
+    "qwi_office_hire_rate": ("Office-using hiring rate (finance, professional services, information) (QWI)", "%",
+                             "Census Quarterly Workforce Indicators", "https://www.census.gov/data/developers/data-sets/qwi.html"),
+    "qwi_turnover": ("Quarterly job turnover rate, private jobs (QWI)", "%", "Census Quarterly Workforce Indicators",
+                     "https://www.census.gov/data/developers/data-sets/qwi.html"),
+    "irs_net_agi": ("Net income moving in: income of households moving in minus moving out (IRS)", "$",
+                    "IRS SOI county-to-county migration", "https://www.irs.gov/statistics/soi-tax-stats-migration-data"),
+    "irs_in_agi": ("Average income of households moving in (IRS, per tax return)", "$", "IRS SOI county-to-county migration",
+                   "https://www.irs.gov/statistics/soi-tax-stats-migration-data"),
+    "irs_out_agi": ("Average income of households moving out (IRS, per tax return)", "$", "IRS SOI county-to-county migration",
+                    "https://www.irs.gov/statistics/soi-tax-stats-migration-data"),
+    "fed_contracts": ("Federal contract dollars performed here, last fiscal year", "$", "USAspending.gov",
+                      "https://www.usaspending.gov/search"),
+    "fed_contracts_pc": ("Federal contract dollars per resident, last fiscal year", "$", "USAspending.gov",
+                         "https://www.usaspending.gov/search"),
+    "fed_contracts_g5": ("Federal contract dollars, change vs 5 years earlier", "%", "USAspending.gov",
+                         "https://www.usaspending.gov/search"),
+    "nri_score": ("Natural hazard risk score (FEMA, 0-100, higher = riskier than more US counties)", "index",
+                  "FEMA National Risk Index", "https://hazards.fema.gov/nri/"),
+    "nri_eal_rate": ("Expected annual natural-hazard loss per $1M of building value (FEMA)", "$",
+                     "FEMA National Risk Index", "https://hazards.fema.gov/nri/"),
+}
+RANGES = {"bds_entry_rate": (2, 25), "bds_exit_rate": (2, 25), "bds_net_rate": (-10, 10), "qwi_hire_rate": (10, 150),
+          "qwi_office_hire_rate": (5, 150), "qwi_turnover": (2, 25), "cbp_med_per10k": (0, 60), "nri_score": (0, 100),
+          "irs_in_agi": (10000, 600000), "irs_out_agi": (10000, 600000)}
+BETTER = {"bds_entry_rate": 1, "bds_net_rate": 1, "bds_exit_rate": -1, "cbp_office_estabs_g5": 1, "cbp_med_estabs_g5": 1,
+          "qwi_hire_rate": 1, "qwi_office_hire_rate": 1, "irs_net_agi": 1, "fed_contracts_g5": 1, "nri_score": -1,
+          "nri_eal_rate": -1}
+SECTION_ADDS = {  # section name in national.SECTIONS -> metrics to append
+    "Demand: people and households": ["irs_net_agi", "irs_in_agi", "irs_out_agi"],
+    "Demand: jobs": ["qwi_hire_rate", "qwi_office_hire_rate", "qwi_turnover", "bds_entry_rate", "bds_exit_rate",
+                     "bds_net_rate", "cbp_office_estabs_g5", "cbp_med_estabs", "cbp_med_per10k", "cbp_med_estabs_g5"],
+    "Risk": ["nri_score", "nri_eal_rate", "fed_contracts", "fed_contracts_pc", "fed_contracts_g5"],
+}
+
+
+def register():
+    M.METRICS.update(METRICS)
+    M.RANGES.update(RANGES)
+
+
+def _key():
+    k = M.KEYS.get("census") if isinstance(M.KEYS, dict) else None
+    return f"&key={k}" if k else ""
+
+
+def _census(path, params):
+    q = "&".join(f"{a}={b}".replace(" ", "%20") for a, b in params)
+    url = f"{CENSUS}/{path}?{q}{_key()}"
+    try:
+        status, body = M.http(url, timeout=300, tries=3)
+    except RuntimeError:
+        return None, url
+    if status != 200 or not body:
+        return None, url
+    try:
+        rows = json.loads(body)
+    except ValueError:
+        return None, url
+    head = rows[0]
+    return [dict(zip(head, r)) for r in rows[1:]], url
+
+
+def _code(rec, level):
+    if level == "county":
+        return rec["state"].zfill(2) + rec["county"].zfill(3)
+    if level == "cbsa":
+        return rec[METRO_FOR.split(":")[0]]
+    return "00000"
+
+
+FOR = {"county": [("for", "county:*"), ("in", "state:*")], "cbsa": [("for", METRO_FOR)], "us": [("for", "us:*")]}
+
+
+# ------------------------------------------------------------------ BDS
+class BDS:
+    VARS = "ESTABS_ENTRY_RATE,ESTABS_EXIT_RATE"
+
+    def __init__(self):
+        self.year, self.data, self.url = None, {}, {}
+        for y in range(M.THIS_YEAR - 1, M.THIS_YEAR - 5, -1):
+            rows, u = _census("timeseries/bds", [("get", self.VARS)] + FOR["us"] + [("time", y), ("NAICS", "00")])
+            if rows:
+                self.year = y
+                break
+        if not self.year:
+            M.log("BDS: no recent year answered; skipped")
+            return
+        for level in ("county", "cbsa", "us"):
+            rows, u = _census("timeseries/bds", [("get", self.VARS)] + FOR[level] + [("time", self.year), ("NAICS", "00")])
+            self.url[level] = u
+            self.data[level] = {_code(r, level): r for r in rows or []}
+        M.log(f"BDS {self.year}: {len(self.data.get('cbsa', {}))} metro/micro areas, {len(self.data.get('county', {}))} counties")
+
+    def metrics(self, g, add):
+        r = self.data.get(g.level, {}).get(g.code)
+        if not r:
+            return
+        en, ex = M.num(r.get("ESTABS_ENTRY_RATE")), M.num(r.get("ESTABS_EXIT_RATE"))
+        per = f"{self.year} (March to March)"
+        add("bds_entry_rate", en, per, self.url[g.level])
+        add("bds_exit_rate", ex, per, self.url[g.level])
+        if en is not None and ex is not None:
+            add("bds_net_rate", en - ex, per, self.url[g.level])
+
+
+# ------------------------------------------------------------------ CBP
+class CBP:
+    OFFICE = ("51", "52", "54")
+    MED = ("6211", "6212", "6213")
+
+    def __init__(self):
+        self.year, self.data, self.url = None, {}, {}
+        for y in range(M.THIS_YEAR - 1, M.THIS_YEAR - 5, -1):
+            if self._pull(y, "us"):
+                self.year = y
+                break
+        if not self.year:
+            M.log("County Business Patterns: no recent year answered; skipped")
+            return
+        for y in (self.year, self.year - 5):
+            for level in ("county", "cbsa", "us"):
+                self._pull(y, level)
+        M.log(f"County Business Patterns {self.year} vs {self.year - 5}: "
+              f"{len(self.data.get((self.year, 'county'), {}))} counties")
+
+    def _pull(self, year, level):
+        codes = self.OFFICE + self.MED
+        for var in ("NAICS2022", "NAICS2017"):
+            params = [("get", f"ESTAB,{var}")] + FOR[level][:1] + [(var, c) for c in codes]
+            rows, u = _census(f"{year}/cbp", params)
+            if rows:
+                out = self.data.setdefault((year, level), {})
+                for r in rows:
+                    code = _code(r, level) if level != "county" else r["state"] + r["county"]
+                    out.setdefault(code, {})[r[var]] = M.num(r.get("ESTAB"))
+                self.url[(year, level)] = u
+                return True
+        return False
+
+    def metrics(self, g, add, pop_k):
+        now = self.data.get((self.year, g.level), {}).get(g.code)
+        old = self.data.get((self.year - 5, g.level), {}).get(g.code)
+        if not now:
+            return
+        u = self.url.get((self.year, g.level), "")
+        per = f"{self.year} (March)"
+
+        def total(d, codes):
+            vals = [d.get(c) for c in codes]
+            return None if any(v is None for v in vals) else sum(vals)  # a suppressed industry makes the sum unreliable
+        med = total(now, self.MED)
+        add("cbp_med_estabs", med, per, u)
+        if med is not None and pop_k:
+            add("cbp_med_per10k", med / (pop_k * 1000) * 10000, per, u)
+        if old:
+            pu = u + " | " + self.url.get((self.year - 5, g.level), "")
+            for key, codes in (("cbp_office_estabs_g5", self.OFFICE), ("cbp_med_estabs_g5", self.MED)):
+                a, b = total(now, codes), total(old, codes)
+                if a is not None and b:
+                    add(key, (a / b - 1) * 100, f"{self.year - 5}-{self.year}", pu)
+
+
+# ------------------------------------------------------------------ QWI
+class QWI:
+    """Hires and employment by state for the latest 4 quarters every state has published; metro areas are
+    returned by state part and summed."""
+    OFFICE = ("51", "52", "54")
+
+    def __init__(self, states):
+        self.data = {}  # (level, code, group) -> {"hires", "emp", "turn": [..]}
+        self.period, self.url = None, "https://api.census.gov/data/timeseries/qwi/sa"
+        latest = None
+        for back in range(2, 10):  # QWI lags roughly 3 to 4 quarters; find the newest quarter for Maryland as a probe
+            y, q = self._quarter(back)
+            rows, _ = _census("timeseries/qwi/sa", [("get", "Emp")] + [("for", "state:24"), ("time", f"{y}-Q{q}")])
+            if rows:
+                latest = back + 1  # step back one more quarter so slower states are in too
+                break
+        if not latest:
+            M.log("QWI: no recent quarter answered; skipped")
+            return
+        quarters = [self._quarter(latest + i) for i in range(4)]
+        self.period = f"{quarters[-1][0]} Q{quarters[-1][1]} to {quarters[0][0]} Q{quarters[0][1]}"
+        n = 0
+        jobs = [(lvl, geo, st) for st in states for lvl, geo in (("county", "county:*"), ("cbsa", METRO_FOR))]
+        jobs.append(("us", "state:*", None))  # the US is the sum of the states
+        for level, geo, st in jobs:
+            for y, q in quarters:
+                for group, inds in (("all", ("00",)), ("office", self.OFFICE)):
+                    params = [("get", "HirA,Emp,TurnOvrS,industry"), ("for", geo)] + ([("in", f"state:{st}")] if st else [])
+                    params += [("time", f"{y}-Q{q}"), ("ownercode", "A05"), ("sex", "0"), ("agegrp", "A00")]
+                    params += [("industry", i) for i in inds]
+                    rows, _ = _census("timeseries/qwi/sa", params)
+                    n += 1
+                    for r in rows or []:
+                        code = (r["state"] + r["county"]) if level == "county" else \
+                            r[METRO_FOR.split(":")[0]] if level == "cbsa" else "00000"
+                        d = self.data.setdefault((level, code, group), {"hires": 0.0, "emp": 0.0, "turn": [], "q": set()})
+                        h, e = M.num(r.get("HirA")), M.num(r.get("Emp"))
+                        if h is not None and e is not None:
+                            d["hires"] += h
+                            d["emp"] += e
+                            d["q"].add((y, q))
+                        t = M.num(r.get("TurnOvrS"))
+                        if t is not None and group == "all":
+                            d["turn"].append((t, e or 0))
+        M.log(f"QWI {self.period}: {n} requests, {sum(1 for k in self.data if k[0] == 'cbsa' and k[2] == 'all')} metro/micro areas")
+
+    @staticmethod
+    def _quarter(back):
+        y, q = M.NOW.year, (M.NOW.month - 1) // 3 + 1
+        for _ in range(back):
+            q -= 1
+            if q == 0:
+                y, q = y - 1, 4
+        return y, q
+
+    def metrics(self, g, add):
+        if not self.period:
+            return
+        level = g.level
+        for group, key in (("all", "qwi_hire_rate"), ("office", "qwi_office_hire_rate")):
+            d = self.data.get((level, g.code, group))
+            if not d or len(d["q"]) < 4 or not d["emp"]:
+                continue
+            # hires summed over 4 quarters / average quarterly jobs
+            add(key, d["hires"] / (d["emp"] / 4) * 100, self.period, self.url)
+            if group == "all" and d["turn"]:
+                w = sum(e for _, e in d["turn"])
+                if w:
+                    add("qwi_turnover", sum(t * e for t, e in d["turn"]) / w * 100 if max(t for t, _ in d["turn"]) < 1
+                        else sum(t * e for t, e in d["turn"]) / w, self.period, self.url)
+
+
+# ------------------------------------------------------------------ IRS migration
+class IRS:
+    BASE = "https://www.irs.gov/pub/irs-soi/"
+
+    def __init__(self):
+        self.inflow, self.outflow, self.pairs_in, self.pairs_out, self.years = {}, {}, {}, {}, None
+        for yy in range(M.THIS_YEAR - 2000 - 1, M.THIS_YEAR - 2000 - 6, -1):
+            tag = f"{yy - 1:02d}{yy:02d}"
+            fin = M.cached(f"{self.BASE}countyinflow{tag}.csv", f"irs_countyinflow{tag}.csv", 120)
+            fout = M.cached(f"{self.BASE}countyoutflow{tag}.csv", f"irs_countyoutflow{tag}.csv", 120)
+            if fin and fout and fin[:20].lower().startswith(b"y2_statefips"):
+                self.years = (2000 + yy - 1, 2000 + yy)
+                self.url = f"{self.BASE}countyinflow{tag}.csv | {self.BASE}countyoutflow{tag}.csv"
+                self._read(fin, "in")
+                self._read(fout, "out")
+                break
+        if self.years:
+            M.log(f"IRS migration {self.years[0]}-{self.years[1]}: {len(self.inflow)} counties")
+        else:
+            M.log("IRS migration: no recent county files found; skipped")
+
+    def _read(self, body, way):
+        for r in csv.DictReader(io.StringIO(body.decode("latin-1"))):
+            try:
+                y2 = r["y2_statefips"].zfill(2) + r["y2_countyfips"].zfill(3)
+                y1 = r["y1_statefips"].zfill(2) + r["y1_countyfips"].zfill(3)
+                n1, agi = int(r["n1"]), int(r["agi"])
+            except (KeyError, ValueError):
+                continue
+            if way == "in":   # y2 = destination (this county), y1 = origin
+                here, there = y2, y1
+            else:             # y1 = origin (this county), y2 = destination
+                here, there = y1, y2
+            if there == "97000":  # total US (domestic) migration row
+                (self.inflow if way == "in" else self.outflow)[here] = (n1, agi)
+            elif int(there[:2]) <= 56 and there != here and n1 >= 0:
+                (self.pairs_in if way == "in" else self.pairs_out)[(here, there)] = (n1, agi)
+
+    def metrics(self, g, add):
+        if not self.years:
+            return
+        counties = [g.code] if g.level == "county" else list(getattr(g, "counties", [])) if g.level == "cbsa" else []
+        if not counties:
+            return
+        inside = set(counties)
+        tot = {"in": [0, 0], "out": [0, 0]}
+        for c in counties:
+            for way, src, pairs in (("in", self.inflow, self.pairs_in), ("out", self.outflow, self.pairs_out)):
+                v = src.get(c)
+                if not v or v[0] < 0:
+                    return  # a county with suppressed totals: skip rather than undercount
+                tot[way][0] += v[0]
+                tot[way][1] += v[1]
+                if len(inside) > 1:  # moves between counties of the same metro aren't moves into the metro
+                    for o in inside - {c}:
+                        p = pairs.get((c, o))
+                        if p:
+                            tot[way][0] -= p[0]
+                            tot[way][1] -= p[1]
+        per = f"tax years {self.years[0]}-{self.years[1]}, domestic moves"
+        (ni, ai), (no, ao) = tot["in"], tot["out"]
+        add("irs_net_agi", (ai - ao) * 1000, per, self.url)  # agi is in thousands of dollars
+        if ni:
+            add("irs_in_agi", ai * 1000 / ni, per, self.url)
+        if no:
+            add("irs_out_agi", ao * 1000 / no, per, self.url)
+
+
+# ------------------------------------------------------------------ USAspending
+class Contracts:
+    URL = "https://api.usaspending.gov/api/v2/search/spending_by_geography/"
+
+    def __init__(self):
+        fy = M.NOW.year if M.NOW.month >= 10 else M.NOW.year - 1  # last completed federal fiscal year (Oct-Sep)
+        self.fy = fy
+        self.now, self.old = self._pull(fy), self._pull(fy - 5)
+        M.log(f"USAspending contracts FY{fy}: {len(self.now)} counties; FY{fy - 5}: {len(self.old)} counties")
+
+    def _pull(self, fy):
+        body = {"scope": "place_of_performance", "geo_layer": "county",
+                "filters": {"award_type_codes": ["A", "B", "C", "D"],
+                            "time_period": [{"start_date": f"{fy - 1}-10-01", "end_date": f"{fy}-09-30"}]}}
+        try:
+            status, raw = M.http(self.URL, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"},
+                                 tries=3, timeout=300)
+            res = json.loads(raw).get("results", []) if status == 200 else []
+        except Exception as e:  # noqa: BLE001
+            M.log(f"USAspending FY{fy}: {e}")
+            return {}
+        out = {}
+        for r in res:
+            code = re.sub(r"\D", "", str(r.get("shape_code", "")))
+            if len(code) in (4, 5):
+                out[code.zfill(5)] = (r.get("aggregated_amount"), r.get("population"))
+        return out
+
+    def metrics(self, g, add):
+        counties = [g.code] if g.level == "county" else list(getattr(g, "counties", [])) if g.level == "cbsa" else \
+            list(self.now) if g.level == "us" else []
+        if not counties or not self.now:
+            return
+        amt = sum((self.now.get(c) or (0, 0))[0] or 0 for c in counties)
+        pop = sum((self.now.get(c) or (0, 0))[1] or 0 for c in counties)
+        per = f"FY{self.fy} (Oct {self.fy - 1} to Sep {self.fy}), contracts by place of performance"
+        add("fed_contracts", amt, per, self.URL)
+        if pop:
+            add("fed_contracts_pc", amt / pop, per, self.URL)
+        old = sum((self.old.get(c) or (0, 0))[0] or 0 for c in counties)
+        if old > 0 and amt > 0:
+            add("fed_contracts_g5", (amt / old - 1) * 100, f"FY{self.fy - 5} to FY{self.fy}, not inflation-adjusted", self.URL)
+
+
+# ------------------------------------------------------------------ FEMA NRI
+class NRI:
+    PAGE = "https://hazards.fema.gov/nri/data-resources"
+    FALLBACK = "https://hazards.fema.gov/nri/Content/StaticDocuments/DataDownload//NRI_Table_Counties/NRI_Table_Counties.zip"
+
+    def __init__(self):
+        self.rows, self.url = {}, self.FALLBACK
+        try:
+            status, page = M.http(self.PAGE, tries=2)
+            m = re.search(rb'href="([^"]*NRI_Table_Counties[^"/]*\.zip)"', page or b"") if status == 200 else None
+            if m:
+                link = m.group(1).decode()
+                self.url = link if link.startswith("http") else "https://hazards.fema.gov" + ("" if link.startswith("/") else "/nri/") + link
+        except RuntimeError:
+            pass
+        body = M.cached(self.url, "nri_counties.zip", 60)
+        if not body:
+            M.log("FEMA NRI: could not download the county table; skipped")
+            return
+        try:
+            z = zipfile.ZipFile(io.BytesIO(body))
+            name = next(n for n in z.namelist() if n.lower().endswith(".csv") and "counties" in n.lower())
+            for r in csv.DictReader(io.StringIO(z.read(name).decode("utf-8-sig", "replace"))):
+                code = (r.get("STCOFIPS") or "").zfill(5)
+                if code.strip("0"):
+                    self.rows[code] = r
+        except Exception as e:  # noqa: BLE001
+            M.log(f"FEMA NRI: could not read the county table ({e})")
+        M.log(f"FEMA NRI: {len(self.rows)} counties")
+
+    def metrics(self, g, add):
+        if not self.rows:
+            return
+        counties = [g.code] if g.level == "county" else list(getattr(g, "counties", [])) if g.level == "cbsa" else \
+            list(self.rows) if g.level == "us" else []
+        rs = [self.rows[c] for c in counties if c in self.rows]
+        if not rs:
+            return
+        if g.level == "county":
+            r = rs[0]
+            add("nri_score", M.num(r.get("RISK_SCORE")), f"National Risk Index, rating: {r.get('RISK_RATNG') or 'n/a'}", self.url)
+        eal = [M.num(r.get("EAL_VALB")) for r in rs]
+        bv = [M.num(r.get("BUILDVALUE")) for r in rs]
+        if all(v is not None for v in eal + bv) and sum(bv):
+            add("nri_eal_rate", sum(eal) / sum(bv) * 1e6, "National Risk Index, expected annual building loss", self.url)
+
+
+# ------------------------------------------------------------------ entry points for national.py
+def loaders(states):
+    """Build every loader; each one is independent and a failure only removes its own metrics."""
+    out = {}
+    for name, make in (("BDS", BDS), ("CBP", CBP), ("QWI", lambda: QWI(states)), ("IRS", IRS),
+                       ("USAspending", Contracts), ("FEMA", NRI)):
+        try:
+            out[name] = make()
+        except Exception as e:  # noqa: BLE001
+            M.log(f"{name}: failed to load ({e})")
+    return out
+
+
+def metrics(loaded, g, add, pop_k):
+    for name, obj in loaded.items():
+        try:
+            if name == "CBP":
+                obj.metrics(g, add, pop_k)
+            else:
+                obj.metrics(g, add)
+        except Exception as e:  # noqa: BLE001
+            M.log(f"{getattr(g, 'label', g.name)}: {name} failed: {e}")
