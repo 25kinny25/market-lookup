@@ -202,3 +202,7 @@ tbody tr:hover th[scope="row"] { background: var(--line-soft); }
 #about p, #about li { font-size: 14px; }
 #about summary { font-weight: 600; cursor: pointer; }
 #home[hidden] { display: none; }
+.subhead { margin: 0; padding: 12px 16px 4px; font-size: 14px; border-top: 1px solid var(--line); }
+table.loans col.c-prop { width: 44%; }
+table.loans td.bad { color: var(--down); font-weight: 600; }
+.pad { padding: 4px 16px 12px; margin: 0; }

@@ -54,6 +54,7 @@ jobs:
           HUD_API_TOKEN:  ${{ secrets.HUD_API_TOKEN }}
           BEA_API_KEY:    ${{ secrets.BEA_API_KEY }}
           COMPANY_SOURCES: ${{ vars.COMPANY_SOURCES }}
+          SEC_CONTACT:    ${{ vars.SEC_CONTACT }}
         run: |
           ONLY="${{ inputs.only }}"
           if [ "${{ github.event_name }}" = "push" ]; then ONLY="$(grep -v '^#' pipeline/build_only.txt | tr '\n' ' ')"; fi

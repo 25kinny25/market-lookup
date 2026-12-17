@@ -286,12 +286,13 @@ class QWI:
         level = g.level
         for group, key in (("all", "qwi_hire_rate"), ("office", "qwi_office_hire_rate")):
             d = self.data.get((level, g.code, group))
-            if not d or len(d["q"]) < 4 or not d["emp"]:
+            if not d or len(d["q"]) < (1 if level == "us" else 4) or not d["emp"]:
                 continue
-            if level == "us" and d.get("n_states", 0) < len(ALL_STATES):
-                continue  # a state missing from the US total would bias it
-            # hires summed over 4 quarters / average quarterly jobs
-            add(key, d["hires"] / (d["emp"] / 4) * 100, self.period, self.url)
+            if level == "us" and d.get("n_states", 0) < 45:
+                continue  # too many states missing for a fair US figure
+            # annual hiring rate: hires / jobs per quarter, times 4 (robust if a state is a quarter behind)
+            note = f" ({d['n_states']} of {len(ALL_STATES)} states)" if level == "us" and d["n_states"] < len(ALL_STATES) else ""
+            add(key, d["hires"] / d["emp"] * 4 * 100, self.period + note, self.url)
             if group == "all" and d["turn"]:
                 w = sum(e for _, e in d["turn"])
                 if w:

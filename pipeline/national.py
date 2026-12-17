@@ -38,6 +38,7 @@ sys.path.insert(0, str(HERE))
 import market_pull as M  # noqa: E402  (shared helpers, metric definitions and per-source maths)
 import market_sources as S  # noqa: E402  (Zillow, Redfin, Apartment List)
 import more_sources as X  # noqa: E402  (BDS, CBP, QWI, IRS, USAspending, FEMA)
+import cmbs as C  # noqa: E402  (securitized commercial loans from SEC EDGAR)
 
 SITE = HERE.parent / "site"
 DATA = SITE / "data"
@@ -103,7 +104,8 @@ BLIND_SPOTS = [  # what free data can't tell you, and where a user would get it
     {"item": "Business-address vacancy by census tract (the closest free proxy for commercial vacancy)",
      "where": "HUD-USPS vacancy data, free with a HUD USER account approved for it (not yet included here)"},
     {"item": "Loan performance and distress: occupancy, NOI, DSCR and watchlists on securitized loans",
-     "where": "CMBS monthly filings on SEC EDGAR (free, planned for a later version), or Trepp and MSCI (paid)"},
+     "where": "Securitized (CMBS) loans are included above from SEC EDGAR. Bank, life-company and agency loans aren't "
+              "public; Trepp and MSCI cover more (paid), including servicer watchlists"},
     {"item": "Submarket differences inside a county or metro (e.g. Towson vs Hunt Valley)",
      "where": "Broker submarket reports; ZIP-level Census and Zillow data can help for residential demand"},
 ]
@@ -116,7 +118,7 @@ def step_of(source):
                       ("BEA Regional (", "BEA"), ("GDP by county", "BEA"), ("via FRED", "FRED"), ("Zillow", "Zillow"),
                       ("Redfin", "Redfin"), ("Apartment List", "Apartment List"), ("GSA", "GSA"),
                       ("Business Dynamics", "BDS"), ("County Business Patterns", "CBP"), ("Workforce Indicators", "QWI"),
-                      ("IRS SOI", "IRS"), ("USAspending", "USAspending"), ("FEMA", "FEMA")):
+                      ("IRS SOI", "IRS"), ("USAspending", "USAspending"), ("FEMA", "FEMA"), ("SEC EDGAR", "CMBS")):
         if key in source:
             return step
     return ""
@@ -655,6 +657,20 @@ def main():
         for lens in LENSES.values():
             lens["key"] = [k for k in lens["key"] if k not in gone]
 
+    print("Reading CMBS loan filings from SEC EDGAR...", flush=True)
+    try:
+        cm = C.CMBS(pop.county_rows)
+    except Exception as e:  # noqa: BLE001
+        M.log(f"CMBS: failed to load ({e})")
+        cm = None
+    if cm and cm.props:
+        C.register()
+        SECTIONS.insert(next(i for i, (n, _) in enumerate(SECTIONS) if n.startswith("Federal")), (C.SECTION[0], list(C.SECTION[1])))
+        BETTER.update(C.BETTER)
+        LENSES["Office"]["key"] += ["cmbs_office_occ", "cmbs_dlq"]
+        LENSES["Office"]["sections"].insert(1, C.SECTION[0])
+        LENSES["Retail"]["key"] += ["cmbs_retail_occ"]
+
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / "loc").mkdir(exist_ok=True)
     names = {loc_id(g): g.label for g in geos}
@@ -665,6 +681,7 @@ def main():
     for i, g in enumerate(geos):
         records, M.TS[:] = [], []
         failed = {}
+        holder = {}
         employment = []
         CURRENT["level"] = g.level
 
@@ -684,6 +701,7 @@ def main():
                          ("HUD", lambda: M.hud_metrics(g, add)),
                          ("BEA", lambda: M.bea_metrics(g, add)),
                          ("Zillow, Redfin and Apartment List", lambda: company and company(g, add)),
+                         ("CMBS", lambda: cm and cm.props and holder.__setitem__("cmbs", cm.metrics(g, add))),
                          ("more", lambda: X.metrics(more, g, add, next((r["value"] for r in records
                                                                       if r["metric"] == "pop_k"), None)))):
             try:
@@ -704,6 +722,8 @@ def main():
         doc = location_json(g, list(seen.values()), list(M.TS), parents)
         doc["notes"] = [n.strip() for n in M.LOG[log_mark:] if g.label in n]
         doc["failed"] = failed
+        if holder.get("cmbs"):
+            doc["cmbs"] = holder["cmbs"]
         steps_with_data.update(step_of(r["source"]) for r in seen.values() if r["value"] is not None)
         log_mark = len(M.LOG)
         peer = "us" if g.level == "us" else ("micro" if getattr(g, "micro", False) else "metro") if g.level == "cbsa" else "county"

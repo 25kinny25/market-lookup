@@ -451,6 +451,26 @@
           el("colgroup", {}, el("col", { class: "c-measure" }), ...cols.map(() => el("col", {})), single ? el("col", {}) : null, el("col", { class: "c-asof" }), el("col", { class: "c-src" })),
           el("thead", {}, head), el("tbody", {}, ...rows)))));
     });
+    // the largest securitized loans in the first location, under the CMBS section
+    const lead = columns[0];
+    const cmSec = secs.find((x) => /CMBS/.test(x.querySelector("h3").textContent));
+    if (cmSec && lead.cmbs && lead.cmbs.length) {
+      const pct = (x) => (x == null ? "—" : x.toFixed(0) + "%");
+      const rows = lead.cmbs.map((p) => el("tr", {},
+        el("th", { scope: "row" }, el("a", { href: p.url, target: "_blank", rel: "noopener noreferrer", text: p.name || "(unnamed)" }),
+          el("span", { class: "rk", text: [p.city, p.type, p.tenant ? "largest tenant: " + p.tenant : ""].filter(Boolean).join(" · ") })),
+        el("td", { class: "num", text: fmt("cmbs_bal", p.bal) }),
+        el("td", { class: "num", text: pct(p.occ) }),
+        el("td", { class: "num" + (p.dscr != null && p.dscr < 1 ? " bad" : ""), text: p.dscr == null ? "—" : p.dscr.toFixed(2) + "x" }),
+        el("td", { class: /late|not paid/i.test(p.status) ? "bad" : "", text: p.status })));
+      cmSec.append(el("h4", { class: "subhead", text: `Largest securitized loans in ${short(lead)}` }),
+        el("div", { class: "tablewrap" }, el("table", { class: "loans" },
+          el("colgroup", {}, el("col", { class: "c-prop" }), el("col", {}), el("col", {}), el("col", {}), el("col", {})),
+          el("thead", {}, el("tr", {}, el("th", { text: "Property" }), el("th", { class: "num", text: "Loan balance" }),
+            el("th", { class: "num", text: "Occupancy" }), el("th", { class: "num", text: "Debt coverage" }), el("th", { text: "Payment status" }))),
+          el("tbody", {}, ...rows))),
+        el("p", { class: "muted small pad", text: "From each trust's latest monthly SEC filing. Only loans sold into CMBS are public; bank, insurance-company and agency loans aren't included. Debt coverage under 1.0x means the property's income doesn't cover its loan payments." }));
+    }
     $("#secnav").replaceChildren(...nav);
     $("#sections").replaceChildren(...secs);
   }
@@ -500,6 +520,9 @@
     for (const c of cols) for (const [k, v] of Object.entries(c.metrics)) {
       const m = meta.metrics[k] || {};
       rows.push([c.name, k, m.label, v.value, m.unit, v.period, v.source, v.page, v.request]);
+    }
+    for (const c of columns) for (const p of c.cmbs || []) {
+      rows.push([c.name, "cmbs_loan", `CMBS loan: ${p.name} (${p.city}, ${p.type})`, p.bal, "$", `occupancy ${p.occ ?? "n/a"}%, DSCR ${p.dscr ?? "n/a"}, ${p.status}`, p.trust, p.url, ""]);
     }
     const csv = rows.map((r) => r.map((x) => `"${String(x ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
     const a = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: "market_lookup_" + columns.map((c) => c.id).join("_") + ".csv" });
