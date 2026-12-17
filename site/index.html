@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <p class="print-only print-head" id="print-head"></p>
   <header class="bar">
     <div class="bar-in">
       <a class="brand" href="./" aria-label="Market lookup home">Market lookup</a>
@@ -35,16 +36,22 @@
           <label class="toggle"><input type="checkbox" id="showsrc"> Show sources</label>
           <button id="copy" type="button">Copy link</button>
           <button id="csv" type="button">Download CSV</button>
+          <button id="print" type="button">Print / PDF</button>
         </div>
       </div>
       <div class="related" id="related"></div>
 
+      <div class="lensbar">
+        <span class="muted small">Looking at it for</span>
+        <div class="seg" id="lens" role="radiogroup" aria-label="Property type"></div>
+      </div>
       <h2 class="h-key" id="key-title"></h2>
       <div class="cards" id="cards"></div>
 
       <nav class="secnav" id="secnav" aria-label="Sections"></nav>
       <div id="sections"></div>
 
+      <p class="muted small rank-note">Rank compares each figure with every other metro (or micro area, or county) in the US: 1st is the highest value, whether high is good or bad. "As of" is the period the figure covers. Hover any number for its full period and source.</p>
       <details class="panel notes">
         <summary>Data notes for these locations</summary>
         <ul id="notes"></ul>

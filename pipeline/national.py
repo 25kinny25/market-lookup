@@ -55,6 +55,24 @@ SECTIONS = [  # how the website groups the metrics
     ("Rates (US)", ["mortgage30", "mortgage30_chg", "treasury10"]),
 ]
 
+LENSES = {  # property type -> the key numbers to lead with, and the sections to show first
+    "Office": {"key": ["office_jobs_g5", "office_jobs_share", "job_g1", "job_g5", "unemp", "ba_share", "wfh_share",
+                       "pop_g5", "net_mig_per1k", "pcpi", "fed_lease_ksf", "fed_lease_exp24_share"],
+               "sections": ["Jobs and industries", "Federal government leases (GSA)", "Income and pay"]},
+    "Medical office": {"key": ["health_jobs_g5", "age65_share", "pop_g5", "pop_g1", "net_mig_per1k", "med_hhi",
+                               "job_g1", "unemp", "pcpi", "fed_lease_ksf", "households_k", "hh_g5"],
+                       "sections": ["People and households", "Jobs and industries", "Income and pay"]},
+    "Retail": {"key": ["med_hhi", "inc_g5_real", "pcpi", "pop_g5", "households_k", "hh_g5", "retail_jobs_g5",
+                       "job_g1", "unemp", "permits_per1k", "zhvi_g1", "net_mig_per1k"],
+               "sections": ["Income and pay", "People and households", "Housing, rents and supply"]},
+    "Industrial": {"key": ["industrial_jobs_g5", "job_g1", "job_g5", "unemp", "pop_g5", "gdp_cagr5", "estabs_g5",
+                           "avg_pay", "lfpr", "net_mig_per1k", "permits_per1k", "pcpi"],
+                   "sections": ["Jobs and industries", "People and households", "Income and pay"]},
+    "Multifamily": {"key": ["zori", "zori_g1", "al_vacancy", "rental_vacancy", "renter_share", "rent_to_income",
+                            "permits_per1k", "permits_per_new_hh", "hh_g5", "job_g1", "med_hhi", "fmr_2br"],
+                    "sections": ["Housing, rents and supply", "Market data from Zillow, Redfin and Apartment List", "People and households"]},
+}
+
 BLIND_SPOTS = [
     "Office, retail and industrial vacancy, rents and absorption (CoStar or broker market reports)",
     "The commercial construction pipeline (permits here are housing units only)",
@@ -547,6 +565,7 @@ def main():
     names = {loc_id(g): g.label for g in geos}
     search = []
     t0 = time.time()
+    rank_pool, peers, log_mark = {}, {}, len(M.LOG)
     for i, g in enumerate(geos):
         records, M.TS[:] = [], []
         employment = []
@@ -579,12 +598,39 @@ def main():
         if g.level == "county" and getattr(g, "cbsa", None):
             parents = [f"cbsa-{g.cbsa}"]
         doc = location_json(g, list(seen.values()), list(M.TS), parents)
+        doc["notes"] = [n.strip() for n in M.LOG[log_mark:] if g.label in n]
+        log_mark = len(M.LOG)
+        peer = "us" if g.level == "us" else ("micro" if getattr(g, "micro", False) else "metro") if g.level == "cbsa" else "county"
+        peers[doc["id"]] = peer
+        doc["peer"] = peer
+        for k, v in doc["metrics"].items():
+            if peer != "us" and isinstance(v.get("value"), (int, float)):
+                rank_pool.setdefault((peer, k), []).append((v["value"], doc["id"]))
         (DATA / "loc" / f"{doc['id']}.json").write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
         if g.level != "us":
             search.append({"id": doc["id"], "name": g.label, "type": "metro" if g.level == "cbsa" else "county",
                            "go": [doc["id"]] + parents})
         if i % 100 == 0:
             print(f"  {i + 1}/{len(geos)} {g.label} ({time.time() - t0:.0f}s)", flush=True)
+
+    print("Ranking every figure against its peers...", flush=True)
+    ranks = {}  # id -> {metric: [rank, of]}  (1 = highest value)
+    for (peer, k), vals in rank_pool.items():
+        if len(vals) < 5:
+            continue
+        vals.sort(key=lambda x: -x[0])
+        n, prev, r = len(vals), None, 0
+        for pos, (v, lid) in enumerate(vals, 1):
+            if v != prev:
+                r, prev = pos, v
+            ranks.setdefault(lid, {})[k] = [r, n]
+    for lid, rk in ranks.items():
+        f = DATA / "loc" / f"{lid}.json"
+        doc = json.loads(f.read_text(encoding="utf-8"))
+        doc["peer"] = peers.get(lid)
+        for k, (r, n) in rk.items():
+            doc["metrics"][k]["rank"], doc["metrics"][k]["of"] = r, n
+        f.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
 
     print("Building town lookup...", flush=True)
     county_names = {g.code: g.label for g in geos if g.level == "county"}
@@ -597,7 +643,8 @@ def main():
     (DATA / "search.json").write_text(json.dumps(search, separators=(",", ":")), encoding="utf-8")
     meta = {"built": M.NOW.strftime("%Y-%m-%d %H:%M"),
             "metrics": {k: {"label": v[0], "unit": v[1], "source": v[2], "page": v[3]} for k, v in M.METRICS.items()},
-            "sections": SECTIONS, "blind_spots": BLIND_SPOTS, "notes": M.LOG[-200:]}
+            "sections": SECTIONS, "blind_spots": BLIND_SPOTS, "lenses": LENSES,
+            "notes": [n for n in M.LOG if not any(c.label in n for c in geos)][-200:]}
     (DATA / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     (HERE / "build_log.txt").write_text("\n".join(M.LOG), encoding="utf-8")
     print(f"Done: {len(geos)} locations, {len(search)} search entries, in {time.time() - t0:.0f}s", flush=True)
