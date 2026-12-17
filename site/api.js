@@ -123,6 +123,7 @@ window.DataAPI = (function () {
       await loadIndex();
       return rank(index, q).slice(0, 10);
     },
+    screen(st) { return getJSON(st ? `${CONFIG.base}/screen/${st}.json` : `${CONFIG.base}/screen/index.json`); },
     async location(id) {
       if (!cache.has(id)) cache.set(id, getJSON(live ? `${CONFIG.base}/location/${id}` : `${CONFIG.base}/loc/${id}.json`).catch((e) => { cache.delete(id); throw e; }));
       return cache.get(id);

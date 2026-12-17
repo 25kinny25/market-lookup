@@ -647,6 +647,45 @@ for _r, _sts in (("Northeast", "CT ME MA NH RI VT NJ NY PA"), ("Midwest", "IL IN
         REGION[_s] = _r
 
 
+def write_screens():
+    """One small file per state for the statewide screener: every county, metro and town in the state with the
+    figures the property-type lenses use. A town takes its county's figure where it has none, and says so."""
+    keys = sorted({k for L in LENSES.values() for k in L["key"]} | {"pop_k"})
+    docs = {}
+    for f in (DATA / "loc").glob("*.json"):
+        d = json.loads(f.read_text(encoding="utf-8"))
+        if d.get("level") in ("county", "cbsa", "place"):
+            docs[d["id"]] = d
+    out = {}
+    for d in docs.values():
+        m = {k: round(d["metrics"][k]["value"], 3) for k in keys
+             if isinstance(d["metrics"].get(k, {}).get("value"), (int, float))}
+        borrowed = []
+        if d["level"] == "place":
+            cty = next((docs[c] for c in (d.get("counties") or []) + d.get("parents", []) if c.startswith("county-") and c in docs), None)
+            if cty:
+                for k in keys:
+                    v = cty["metrics"].get(k, {}).get("value")
+                    if k not in m and k != "pop_k" and isinstance(v, (int, float)):
+                        m[k] = round(v, 3)
+                        borrowed.append(k)
+        row = {"id": d["id"], "n": d["name"], "l": d["level"], "m": m,
+               "go": [d["id"]] + [p for p in d.get("parents", []) if p != "us"][:2]}
+        if borrowed:
+            row["b"] = borrowed
+        if d["level"] == "cbsa" and d.get("peer") == "micro":
+            row["l"] = "micro"
+        for st in (d.get("states") or [])[: (None if d["level"] == "cbsa" else 1)]:
+            out.setdefault(st, []).append(row)
+    folder = DATA / "screen"
+    folder.mkdir(exist_ok=True)
+    for st, rows in out.items():
+        (folder / f"{st}.json").write_text(json.dumps({"state": st, "rows": rows}, separators=(",", ":")), encoding="utf-8")
+    (folder / "index.json").write_text(json.dumps({st: len(r) for st, r in sorted(out.items())}), encoding="utf-8")
+    M.log(f"Screener: {len(out)} states, {sum(len(r) for r in out.values())} rows")
+
+
+
 def add_peers(rank_pool, peers):
     """Three similar places for each page, from the same kind of place: closest population (on a log scale), then
     the closest office-using share of jobs, preferring the same Census region. Rules only; stored as doc["peers"]."""
@@ -1064,6 +1103,12 @@ def main():
         add_peers(rank_pool, peers)
     except Exception as e:  # noqa: BLE001
         M.log(f"Peers: failed ({e})")
+
+    print("Writing statewide screening files...", flush=True)
+    try:
+        write_screens()
+    except Exception as e:  # noqa: BLE001  the screener is extra: never lose the rest of the build over it
+        M.log(f"Screener: failed ({e})")
 
     print("Building town lookup...", flush=True)
     county_entry_names = {e["name"].lower() for e in search if e["type"] == "county"}

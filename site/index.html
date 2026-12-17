@@ -26,6 +26,19 @@
         <div class="examples"><span class="muted small">Try:</span><span id="examples"></span></div>
       </div>
 
+      <section class="screener" id="screener" aria-labelledby="sc-title">
+        <h2 class="h-home" id="sc-title">Screen a whole state</h2>
+        <p class="muted small">Ranks every town, county or metro in a state by how well its numbers fit a property type. Pick a state and a type, then open any result for the full page.</p>
+        <div class="sc-controls">
+          <label>State <select id="sc-state"><option value="">Choose…</option></select></label>
+          <label>Property type <select id="sc-type"></select></label>
+          <label>Show <select id="sc-level"><option value="place">Towns</option><option value="county" selected>Counties</option><option value="cbsa">Metros</option></select></label>
+          <label>Min. population <select id="sc-min"><option value="0">Any</option><option value="10">10,000+</option><option value="25" selected>25,000+</option><option value="50">50,000+</option><option value="100">100,000+</option><option value="250">250,000+</option></select></label>
+          <button type="button" id="sc-go" class="primary">Rank places</button>
+        </div>
+        <div id="sc-out"></div>
+      </section>
+
       <h2 class="h-home">What you'll see</h2>
       <div class="whatgrid">
         <div class="what"><h3>Demand</h3><p>Population, household and migration trends; total and office-using jobs; healthcare jobs; hiring rates; business openings; income growth after inflation; the income of people moving in.</p></div>
@@ -53,6 +66,7 @@
         <div class="tools">
           <label class="toggle"><input type="checkbox" id="showsrc"> Show sources</label>
           <button id="peers" type="button" hidden title="Adds three similar places: closest population and office-job share, same region preferred">Compare to peers</button>
+          <button id="chart" type="button">Chart</button>
           <button id="copy" type="button">Copy link</button>
           <button id="csv" type="button">Download CSV</button>
           <button id="print" type="button">Print / PDF</button>
@@ -63,6 +77,7 @@
         <p class="stamp" id="stamp"></p>
       </div>
 
+      <section class="chartbox" id="chartbox" hidden aria-label="Chart"></section>
       <p class="alert" id="alert" role="status" hidden></p>
       <section class="takeaways" id="takeaways" hidden>
         <h2 id="tk-title">Takeaways</h2>

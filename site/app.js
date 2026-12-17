@@ -683,6 +683,7 @@
     try { localStorage.setItem("showsrc", e.target.checked ? "1" : ""); } catch (_) {}
   });
   $("#print").addEventListener("click", () => window.print());
+  $("#chart").addEventListener("click", () => { const b = $("#chartbox"); if (!b.hidden) { b.hidden = true; return; } drawChart(); b.scrollIntoView({ behavior: "smooth", block: "nearest" }); });
   $("#peers").addEventListener("click", () => {
     const d = columns[0];
     if (d && d.peers && d.peers.length) addIds(d.peers);
@@ -740,6 +741,242 @@
     document.body.append(a); a.click(); a.remove();
   });
 
+  // ---------- chart generator: one measure over time, one line per place shown, optional index to 100
+  const CHART_GROUPS = [
+    { label: "Population", p: ["Population"], src: "Census Bureau population estimates" },
+    { label: "Total jobs (thousands)", p: ["Nonfarm jobs", "Jobs (QCEW)"], src: "BLS (monthly survey for metros and the US, QCEW for counties)" },
+    { label: "Office-using jobs (thousands)", p: ["Office-using jobs"], src: "BLS QCEW" },
+    { label: "Healthcare jobs (thousands)", p: ["Healthcare jobs"], src: "BLS QCEW" },
+    { label: "Retail jobs (thousands)", p: ["Retail jobs"], src: "BLS QCEW" },
+    { label: "Industrial jobs (thousands)", p: ["Industrial jobs"], src: "BLS QCEW" },
+    { label: "Leisure and hospitality jobs (thousands)", p: ["Leisure and hospitality jobs"], src: "BLS QCEW" },
+    { label: "Private establishments", p: ["Private establishments"], src: "BLS QCEW" },
+    { level: true, label: "Unemployment rate (%, annual average)", p: ["Unemployment rate"], src: "BLS LAUS" },
+    { level: true, label: "Typical asking rent (Zillow, $/month)", p: ["zori"], src: "Zillow Research (ZORI)" },
+    { level: true, label: "Typical home value (Zillow, $)", p: ["zhvi"], src: "Zillow Research (ZHVI)" },
+    { level: true, label: "HUD Fair Market Rent, 2-bed ($/month)", p: ["HUD Fair Market Rent"], src: "HUD" },
+    { level: true, label: "Per-capita personal income ($)", p: ["Per-capita personal income"], src: "BEA" },
+    { label: "Real GDP", p: ["Real GDP"], src: "BEA" },
+    { label: "House price index (FHFA)", p: ["House price index"], src: "FHFA via FRED" },
+    { label: "Housing units permitted", p: ["Housing units permitted"], src: "Census Building Permits Survey" },
+    { level: true, label: "Median sale price (Redfin, $)", p: ["median sale price"], src: "Redfin Data Center" },
+  ];
+  const CHART_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+  const toX = (d) => { const t = String(d); const y = +t.slice(0, 4), m = t.length >= 7 ? +t.slice(5, 7) : 7; return y + (m - 1) / 12; };
+  const compact = (v) => { const a = Math.abs(v); return a >= 1e9 ? (v / 1e9).toFixed(1) + "B" : a >= 1e6 ? (v / 1e6).toFixed(1) + "M" : a >= 1e4 ? Math.round(v / 1e3) + "K" : a >= 100 ? Math.round(v).toLocaleString("en-US") : v.toFixed(1); };
+  let chartState = { group: null, index: false };
+  function chartSeries(group) {
+    const cols = [...columns, us].filter(Boolean);
+    return cols.map((c) => {
+      let pts = null, name = null;
+      for (const pre of group.p) {
+        const key = c.series && Object.keys(c.series).find((k) => k.startsWith(pre));
+        if (key && c.series[key].length >= 3) { pts = c.series[key]; name = key; break; }
+      }
+      return pts ? { doc: c, label: c === us ? "US" : short(c), pts: pts.map(([d, v]) => [toX(d), +v, String(d)]).filter((p) => !Number.isNaN(p[1])), key: name } : null;
+    }).filter(Boolean);
+  }
+  function drawChart() {
+    const box = $("#chartbox");
+    const groups = CHART_GROUPS.filter((g) => chartSeries(g).length);
+    if (!groups.length) { box.replaceChildren(el("p", { class: "muted small", text: "None of these places has a history to chart." })); return; }
+    if (!chartState.group || !groups.includes(chartState.group)) { chartState.group = groups[0]; chartState.index = !groups[0].level; }
+    const g = chartState.group;
+    let series = chartSeries(g);
+    // index to 100: every line divided by its value in the first year all lines share
+    let baseX = null;
+    if (chartState.index) {
+      const starts = series.map((s) => s.pts[0][0]);
+      const common = Math.max(...starts.map(Math.floor));
+      baseX = common;
+      series = series.map((s) => {
+        const b = s.pts.find((p) => Math.floor(p[0]) >= common) || s.pts[0];
+        return { ...s, pts: s.pts.filter((p) => p[0] >= b[0]).map((p) => [p[0], (p[1] / b[1]) * 100, p[2]]) };
+      });
+    }
+    const W = 760, H = 340, L = 58, T = 16, B = 34, R = 24 + 7 * Math.max(...series.map((s) => s.label.length + 6));
+    const xs = series.flatMap((s) => s.pts.map((p) => p[0])), ys = series.flatMap((s) => s.pts.map((p) => p[1]));
+    const x0 = Math.min(...xs), x1 = Math.max(...xs);
+    let y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const pad = (y1 - y0 || Math.abs(y1) || 1) * 0.08; y0 -= pad; y1 += pad;
+    const step = (() => { const raw = (y1 - y0) / 5, m = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 2.5, 5, 10].map((k) => k * m).find((k) => raw <= k); })();
+    const X = (v) => L + ((v - x0) / (x1 - x0 || 1)) * (W - L - R), Y = (v) => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": `${g.label} over time for ${series.map((s) => s.label).join(", ")}`, style: "background:#fff;font-family:Inter,system-ui,sans-serif" });
+    for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) {
+      svg.append(svgEl("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "#e7e7e7", "stroke-width": 1 }));
+      const t = svgEl("text", { x: L - 8, y: Y(v) + 4, "text-anchor": "end", "font-size": 11, fill: "#666666" }); t.textContent = chartState.index ? Math.round(v) : compact(v); svg.append(t);
+    }
+    const yrStep = x1 - x0 > 12 ? 2 : 1;
+    for (let yr = Math.ceil(x0); yr <= Math.floor(x1); yr += yrStep) {
+      const t = svgEl("text", { x: X(yr), y: H - B + 18, "text-anchor": "middle", "font-size": 11, fill: "#666666" }); t.textContent = yr; svg.append(t);
+    }
+    svg.append(svgEl("line", { x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "#cccccc" }));
+    if (chartState.index) svg.append(svgEl("line", { x1: L, x2: W - R, y1: Y(100), y2: Y(100), stroke: "#999999", "stroke-dasharray": "3 3" }));
+    const ends = [];
+    series.forEach((s, i) => {
+      const isUS = s.doc === us, color = isUS ? "#666666" : CHART_COLORS[Math.max(0, columns.indexOf(s.doc)) % CHART_COLORS.length];
+      s.color = color;
+      svg.append(svgEl("path", { d: s.pts.map((p, j) => (j ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join(" "), fill: "none", stroke: color, "stroke-width": 2, "stroke-dasharray": isUS ? "6 4" : "", "stroke-linejoin": "round", "stroke-linecap": "round" }));
+      const lp = s.pts[s.pts.length - 1];
+      svg.append(svgEl("circle", { cx: X(lp[0]), cy: Y(lp[1]), r: 4, fill: color, stroke: "#fff", "stroke-width": 2 }));
+      ends.push({ y: Y(lp[1]), s, lp });
+    });
+    ends.sort((a, b) => a.y - b.y);  // direct labels at line ends, nudged apart so they never overlap
+    for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
+    for (const e of ends) {
+      const t = svgEl("text", { x: W - R + 10, y: e.y + 4, "font-size": 12, fill: "#191919" });
+      t.textContent = `${e.s.label}: ${chartState.index ? e.lp[1].toFixed(1) : compact(e.lp[1])}`; svg.append(t);
+    }
+    // hover: vertical guide and the value of every line in that year
+    const guide = svgEl("line", { y1: T, y2: H - B, stroke: "#999", visibility: "hidden" }); svg.append(guide);
+    const hit = svgEl("rect", { x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent" }); svg.append(hit);
+    hit.addEventListener("mousemove", (ev) => {
+      const r = svg.getBoundingClientRect(), xv = x0 + ((ev.clientX - r.left) / r.width * W - L) / (W - L - R) * (x1 - x0);
+      guide.setAttribute("x1", X(xv)); guide.setAttribute("x2", X(xv)); guide.setAttribute("visibility", "visible");
+      const lines = series.map((s) => { const p = s.pts.reduce((a, b) => (Math.abs(b[0] - xv) < Math.abs(a[0] - xv) ? b : a)); return `${s.label} (${p[2].slice(0, 7)}): ${chartState.index ? p[1].toFixed(1) : compact(p[1])}`; });
+      showTip(lines.join("\n"), ev.clientX, ev.clientY);
+    });
+    hit.addEventListener("mouseleave", () => { guide.setAttribute("visibility", "hidden"); hideTip(); });
+    const pick = el("select", { "aria-label": "Measure" }, ...groups.map((x, i) => { const o = el("option", { value: String(i), text: x.label }); if (x === g) o.selected = true; return o; }));
+    pick.addEventListener("change", () => { chartState.group = groups[+pick.value]; chartState.index = !chartState.group.level; drawChart(); });
+    const idx = el("input", { type: "checkbox" }); idx.checked = chartState.index;
+    idx.addEventListener("change", () => { chartState.index = idx.checked; drawChart(); });
+    const png = el("button", { type: "button", text: "Download PNG" });
+    png.addEventListener("click", () => {
+      const cap = svg.cloneNode(true); cap.setAttribute("width", W); cap.setAttribute("height", H + 46); cap.setAttribute("viewBox", `0 0 ${W} ${H + 46}`);
+      cap.querySelector("rect[fill=transparent]")?.remove();
+      const words = caption.textContent.split(" "), lines = [""];
+      for (const w of words) { if ((lines[lines.length - 1] + " " + w).length > 115) lines.push(w); else lines[lines.length - 1] += (lines[lines.length - 1] ? " " : "") + w; }
+      lines.slice(0, 3).forEach((ln, i) => { const t1 = svgEl("text", { x: 10, y: H + 6 + i * 14, "font-size": 11, fill: "#666666" }); t1.textContent = ln; cap.append(t1); });
+      const img = new Image(), c = document.createElement("canvas"); c.width = W * 2; c.height = (H + 46) * 2;
+      img.onload = () => { const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+        const a = el("a", { href: c.toDataURL("image/png"), download: `chart_${g.label.replace(/\W+/g, "_")}.png` }); document.body.append(a); a.click(); a.remove(); };
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(cap));
+    });
+    const copy = el("button", { type: "button", text: "Copy data" });
+    copy.addEventListener("click", async () => {
+      const dates = [...new Set(series.flatMap((s) => s.pts.map((p) => p[2])))].sort();
+      const rows = [["Period", ...series.map((s) => s.label)], ...dates.map((d) => [d, ...series.map((s) => { const p = s.pts.find((q) => q[2] === d); return p ? +p[1].toFixed(3) : ""; })])];
+      try { await navigator.clipboard.writeText(rows.map((r) => r.join("\t")).join("\n")); copy.textContent = "Copied: paste into Excel"; } catch (_) { copy.textContent = "Copy failed"; }
+      setTimeout(() => (copy.textContent = "Copy data"), 2000);
+    });
+    const close = el("button", { type: "button", text: "Close" });
+    close.addEventListener("click", () => { box.hidden = true; box.replaceChildren(); });
+    const span = series.map((s) => s.pts[0][2].slice(0, 7)).sort()[0] + " to " + series.map((s) => s.pts[s.pts.length - 1][2].slice(0, 7)).sort().pop();
+    const caption = el("p", { class: "muted small", text: `${g.label}${chartState.index ? `, indexed to 100 in ${Math.floor(baseX)}` : ""}. ${span}. Source: ${g.src}. US shown dashed. Annual series are plotted at mid-year.` });
+    box.hidden = false;
+    box.replaceChildren(
+      el("div", { class: "chart-controls" }, el("label", {}, "Measure ", pick), el("label", { class: "toggle", title: "Counts like population and jobs start indexed, so places of different sizes share one scale" }, idx, " Index to 100 (compare growth, not size)"), png, copy, close),
+      el("div", { class: "chart-wrap" }, svg), caption);
+  }
+
+  // ---------- statewide screener: rank every town, county or metro in a state for a property type
+  const STATE_NAME = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut",
+    DE: "Delaware", DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana",
+    IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan",
+    MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey",
+    NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania",
+    RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia",
+    WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming", PR: "Puerto Rico" };
+  const SC_LEVEL_WORD = { place: "towns", county: "counties", cbsa: "metros" };
+  function screenScore(rows, type) {
+    const dirOf = (k) => LENS_BETTER[k] ?? (meta.metrics[k] || {}).better ?? 0;
+    let keys = (meta.lenses[type] || {}).key || [];
+    const cover = (k) => rows.filter((r) => r.m[k] != null).length;
+    if (keys.includes("job_g1") && keys.includes("job_g1_annual")) keys = keys.filter((k) => k !== (cover("job_g1") >= cover("job_g1_annual") ? "job_g1_annual" : "job_g1"));
+    keys = keys.filter((k) => dirOf(k) && meta.metrics[k] && cover(k) >= Math.max(3, rows.length * 0.5)).slice(0, 6);
+    const pct = {};
+    for (const k of keys) {
+      const vals = rows.map((r) => r.m[k]).filter((v) => v != null).sort((a, b) => a - b);
+      const n = vals.length;
+      pct[k] = (v) => {
+        let lo = 0; while (lo < n && vals[lo] < v) lo++;
+        let hi = lo; while (hi < n && vals[hi] === v) hi++;
+        const p = n > 1 ? ((lo + hi - 1) / 2) / (n - 1) : 0.5;  // ties share the middle position
+        return dirOf(k) > 0 ? p : 1 - p;
+      };
+    }
+    const need = Math.max(2, Math.ceil(keys.length / 2));
+    const scored = rows.map((r) => {
+      const ps = keys.filter((k) => r.m[k] != null).map((k) => pct[k](r.m[k]));
+      return { r, n: ps.length, score: ps.length >= need ? (ps.reduce((a, b) => a + b, 0) / ps.length) * 100 : null };
+    });
+    scored.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || (b.r.m.pop_k || 0) - (a.r.m.pop_k || 0));
+    return { keys, scored, need, dirOf };
+  }
+  async function openIds(ids) {
+    const docs = (await Promise.all(ids.map((id) => DataAPI.location(id).catch(() => null)))).filter(Boolean);
+    if (!docs.length) return;
+    columns = docs; context = "";
+    update(); window.scrollTo({ top: 0 });
+  }
+  async function initScreener() {
+    const box = $("#screener");
+    if (!box || !DataAPI.screen) return;
+    let idx;
+    try { idx = await DataAPI.screen(""); } catch (_) { box.hidden = true; return; }
+    $("#sc-state").append(...Object.keys(idx).filter((st) => STATE_NAME[st]).sort((a, b) => STATE_NAME[a].localeCompare(STATE_NAME[b]))
+      .map((st) => el("option", { value: st, text: STATE_NAME[st] })));
+    $("#sc-type").append(...Object.keys(meta.lenses || {}).map((t) => el("option", { value: t, text: t })));
+    try { const saved = JSON.parse(localStorage.getItem("screen") || "{}"); for (const [id, v] of Object.entries(saved)) { const x = $("#" + id); if (x && v) x.value = v; } } catch (_) {}
+    if (lens !== "Overview" && (meta.lenses || {})[lens] && !localStorage.getItem("screen")) $("#sc-type").value = lens;
+    $("#sc-go").addEventListener("click", runScreen);
+  }
+  async function runScreen() {
+    const st = $("#sc-state").value, type = $("#sc-type").value, level = $("#sc-level").value, min = +$("#sc-min").value;
+    const out = $("#sc-out");
+    if (!st) { out.replaceChildren(el("p", { class: "muted small", text: "Choose a state first." })); return; }
+    try { localStorage.setItem("screen", JSON.stringify({ "sc-state": st, "sc-type": type, "sc-level": level, "sc-min": String(min) })); } catch (_) {}
+    out.replaceChildren(el("p", { class: "muted small", text: "Loading…" }));
+    let data;
+    try { data = await DataAPI.screen(st); } catch (_) { out.replaceChildren(el("p", { class: "muted small", text: "No screening data for this state in this build." })); return; }
+    const rows = data.rows.filter((r) => (level === "cbsa" ? (r.l === "cbsa" || r.l === "micro") : r.l === level) && (r.m.pop_k || 0) >= min);
+    const word = SC_LEVEL_WORD[level];
+    if (rows.length < 3) { out.replaceChildren(el("p", { class: "muted small", text: `Only ${rows.length} ${word} in ${STATE_NAME[st]} match. Lower the minimum population or pick another level.` })); return; }
+    const { keys, scored, need, dirOf } = screenScore(rows, type);
+    if (!keys.length) { out.replaceChildren(el("p", { class: "muted small", text: `Not enough ${type.toLowerCase()} figures for ${word} here. Try counties or metros.` })); return; }
+    const show = keys.slice(0, 4);
+    let limit = 25;
+    const draw = () => {
+      const body = scored.slice(0, limit).map((x, i) => {
+        const open = el("button", { type: "button", class: "open", text: "Open" });
+        open.addEventListener("click", () => openIds(x.r.go));
+        return el("tr", {},
+          el("td", { class: "num", text: x.score == null ? "—" : String(i + 1) }),
+          el("th", { scope: "row", text: x.r.n.replace(/ (metro|micro) area$/i, "").replace(/, [A-Z]{2}$/, "") }),
+          el("td", { class: "num", text: x.r.m.pop_k != null ? fmt("pop_k", x.r.m.pop_k) : "—" }),
+          el("td", { class: "num fit", title: `Based on ${x.n} of ${keys.length} measures` },
+            x.score == null ? "too little data" : String(Math.round(x.score)), x.score == null ? "" : el("span", { class: "bar", style: `width:${Math.round(x.score / 2)}px` })),
+          ...show.map((k) => {
+            const b = (x.r.b || []).includes(k);
+            return el("td", { class: "num" + (b ? " borrow" : ""), title: b ? "County figure (not published for towns)" : "", text: fmt(k, x.r.m[k]) });
+          }),
+          el("td", {}, open));
+      });
+      const more = scored.length > limit ? el("button", { type: "button", text: `Show all ${scored.length}` }) : "";
+      if (more) more.addEventListener("click", () => { limit = scored.length; draw(); });
+      const dl = el("button", { type: "button", text: "Download this list (CSV)" });
+      dl.addEventListener("click", () => {
+        const lines = [[`${type} fit: ${word} in ${STATE_NAME[st]}, data refreshed ${meta.built} UTC`], [],
+          ["Rank", "Place", "Population (thousands)", "Fit score (0-100)", "Measures used", ...keys.map((k) => meta.metrics[k].label)],
+          ...scored.map((x, i) => [x.score == null ? "" : i + 1, x.r.n, x.r.m.pop_k ?? "", x.score == null ? "" : Math.round(x.score), x.n,
+            ...keys.map((k) => (x.r.m[k] ?? "") + ((x.r.b || []).includes(k) ? " (county)" : ""))])];
+        const csv = "\ufeff" + lines.map((r) => r.map((v) => (typeof v === "number" ? String(v) : `"${String(v).replace(/"/g, '""')}"`)).join(",")).join("\r\n");
+        const a = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })), download: `screen_${st}_${type.replace(/\W+/g, "_")}_${word}.csv` });
+        document.body.append(a); a.click(); a.remove();
+      });
+      out.replaceChildren(
+        el("p", { class: "small", text: `${scored.length} ${word} in ${STATE_NAME[st]}${min ? ` with ${min},000+ residents` : ""}, ranked for ${type.toLowerCase()}.` }),
+        el("div", { class: "tablewrap" }, el("table", { class: "loans screen" },
+          el("thead", {}, el("tr", {}, el("th", { class: "num", text: "#" }), el("th", { text: "Place" }), el("th", { class: "num", text: "Population" }),
+            el("th", { class: "num", text: "Fit (0-100)" }), ...show.map((k) => el("th", { class: "num", text: meta.metrics[k].label, title: meta.metrics[k].label })), el("th", { text: "" }))),
+          el("tbody", {}, ...body))),
+        el("div", { class: "sc-controls" }, more, dl),
+        el("p", { class: "muted small", text: `Fit is the average of where each place falls within this list (0 = weakest, 100 = strongest) on: ${keys.map((k) => `${meta.metrics[k].label} (${dirOf(k) > 0 ? "higher is better" : "lower is better"})`).join("; ")}. A place needs at least ${need} of these to get a score. Towns use their county's figure where the town has none (shown in italics), so towns in one county differ only on town-level figures. Rule-based screen, not a recommendation: it ranks only within this list, and the figures' periods are on each place's page.` }));
+    };
+    draw();
+  }
+
   // ---------- start
   (async function init() {
     try {
@@ -764,6 +1001,7 @@
       });
       $("#examples").append(b);
     }
+    initScreener();
     try { const l = localStorage.getItem("lens"); if (l && (l === "Overview" || (meta.lenses || {})[l])) lens = l; } catch (_) {}
     const t = location.hash.match(/type=([^&]+)/);
     if (t && (meta.lenses || {})[decodeURIComponent(t[1])]) lens = decodeURIComponent(t[1]);

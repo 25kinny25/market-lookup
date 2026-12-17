@@ -112,7 +112,7 @@ body.sources .src { display: table-cell; }
 .notes ul { font-size: 13px; color: var(--muted); }
 footer { max-width: 1240px; margin: 0 auto; padding: 0 20px 40px; }
 
-.tip { position: fixed; z-index: 50; pointer-events: none; background: var(--text); color: var(--bg); font-size: 12.5px; padding: 5px 8px; border-radius: 6px; white-space: nowrap; }
+.tip { position: fixed; z-index: 50; pointer-events: none; background: var(--text); color: var(--bg); font-size: 12.5px; padding: 5px 8px; border-radius: 6px; white-space: pre; }
 
 @media (max-width: 640px) {
   .bar-in { flex-direction: column; align-items: stretch; gap: 8px; }
@@ -210,3 +210,24 @@ table.loans td.bad { color: var(--down); font-weight: 600; }
 table.loans th .rk { display: block; font-weight: 400; }
 
 table.loans td.thin { color: var(--muted); font-style: italic; }
+
+/* statewide screener */
+.screener { margin-top: 22px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px 24px; }
+.screener .h-home { margin-top: 0; }
+.sc-controls { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; margin: 10px 0 14px; }
+.sc-controls label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.sc-controls select { min-width: 150px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font: inherit; color: var(--ink, inherit); }
+table.screen td.fit { font-weight: 600; }
+table.screen .bar { display: inline-block; height: 6px; border-radius: 3px; background: var(--accent, #2b6cb0); vertical-align: middle; margin-left: 6px; }
+table.screen td.borrow { color: var(--muted); font-style: italic; }
+table.screen button.open { padding: 3px 10px; font-size: 12px; }
+@media (max-width: 640px) { .sc-controls label, .sc-controls select { width: 100%; } .screener { padding: 16px; } }
+table.screen tbody th { white-space: nowrap; }
+
+/* chart generator */
+.chartbox { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; margin: 12px 0; }
+.chart-controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
+.chart-controls select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; max-width: 100%; }
+.chart-wrap { overflow-x: auto; }
+.chart-wrap svg { min-width: 560px; display: block; }
+@media print { .chartbox { break-inside: avoid; } .chart-controls { display: none; } }
