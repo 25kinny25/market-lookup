@@ -245,10 +245,21 @@ class CMBS:
             return None
         counties = [g.code] if g.level == "county" else list(getattr(g, "counties", [])) if g.level == "cbsa" else \
             list(self.props) if g.level == "us" else []
+        return self.summarise([p for c in counties for p in self.props.get(c, [])], add, g.level)
+
+    def town(self, name, state_fips, add):
+        """Properties whose reported city is this town (in its state)."""
+        if not self.props:
+            return None
+        nm = name.split(",")[0].strip().lower()
+        ps = [p for c, lst in self.props.items() if c[:2] == state_fips for p in lst if p["city"].strip().lower() == nm]
+        return self.summarise(ps, add, "place")
+
+    def summarise(self, raw, add, level):
         # one property can back pieces of the same loan in several trusts (pari passu notes): count it once
         merged = {}
-        for c in counties:
-            for p in self.props.get(c, []):
+        for p in raw:
+            if True:
                 k = (p["name"].strip().lower(), p["city"].strip().lower(), p["type"])
                 if k in merged and p["name"].strip():
                     m = merged[k]
@@ -277,7 +288,7 @@ class CMBS:
             w = sum(p["bal"] for p in xs)
             if len(xs) >= 3 and w:
                 add(key, sum(p["occ"] * p["bal"] for p in xs) / w, per + f" ({len(xs)} properties, weighted by loan balance)", PAGE)
-        if g.level == "us":
+        if level == "us":
             return None
         top = sorted(ps, key=lambda p: -p["bal"])[:15]
         return [{"name": p["name"], "city": p["city"], "type": p["type"], "bal": round(p["bal"]),

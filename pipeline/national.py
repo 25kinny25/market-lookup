@@ -232,7 +232,8 @@ def places_index(county_to_cbsa, cbsa_names, county_names):
 class BulkACS(M.ACS):
     """ACS for every metro and county in a few requests per year; answers M.ACS.metrics() from memory."""
 
-    FOR = {"cbsa": "metropolitan statistical area/micropolitan statistical area:*", "county": "county:*", "us": "us:1"}
+    FOR = {"cbsa": "metropolitan statistical area/micropolitan statistical area:*", "county": "county:*", "us": "us:1",
+           "place": "place:*"}
 
     def __init__(self):
         super().__init__()
@@ -241,6 +242,8 @@ class BulkACS(M.ACS):
 
     def bulk(self, year, survey, level, variables):
         q = {"for": self.FOR[level]}
+        if level == "place":
+            q["in"] = "state:*"
         u = self.url(year, survey, q, variables)
         status, body = M.http(u, timeout=300)
         if status != 200 or not body:
@@ -254,6 +257,8 @@ class BulkACS(M.ACS):
                 code = rec[head[-1]]
             elif level == "county":
                 code = rec["state"] + rec["county"]
+            elif level == "place":
+                code = rec["state"] + rec["place"]
             else:
                 code = "00000"
             out[code] = rec
@@ -296,7 +301,8 @@ class BulkACS(M.ACS):
         return abs(p_now / p0 - 1) <= 0.02
 
     def get(self, geo, year):
-        for survey in ("acs1", "acs5"):
+        # towns: the 5-year survey only, so every town (and its change over time) uses the same survey
+        for survey in (("acs5",) if geo.level == "place" else ("acs1", "acs5")):
             data, u = self.load(year, survey, geo.level)
             rec = data.get(geo.code)
             if rec and (self.clean(rec.get("B19013_001E")) or 0) > 0:
@@ -324,7 +330,7 @@ class BulkACS(M.ACS):
     def education(self, geo, year, prefer=None):
         order = sorted(self.EDU, key=lambda e: e[0] != prefer)
         for label, nums_, den, sub in order:
-            for survey in ("acs1", "acs5"):
+            for survey in (("acs5",) if geo.level == "place" else ("acs1", "acs5")):
                 key = (year, survey, geo.level, label)
                 vars_ = nums_ + ([den] if den else [])
                 if key not in self.edu_store:
@@ -573,6 +579,141 @@ def bulk_bea_values(table, line, geofips, years):
 
 # --------------------------------------------------------------------------- build
 
+
+# --------------------------------------------------------------------------- towns
+
+TOWN_MIN_POP = 5000  # below this the 5-year survey's margins of error get too wide to be useful
+SUBEST = "https://www2.census.gov/programs-surveys/popest/datasets/2020-{v}/cities/totals/sub-est{v}.csv"
+
+
+class CityZillow:
+    """Zillow's city-level home value and rent files, keyed by (city, state)."""
+
+    FILES = {"zhvi": "zhvi/City_zhvi_uc_sfrcondo_tier_0.33_0.67_sm_sa_month.csv", "zori": "zori/City_zori_uc_sfrcondomfr_sm_month.csv"}
+
+    def __init__(self):
+        self.t = {}
+        for kind, f in self.FILES.items():
+            url = f"{S.ZILLOW}/{f}"
+            body = M.cached(url, "zillow_" + f.split("/")[1], 7)
+            out = {}
+            if body:
+                r = csv.reader(io.StringIO(body.decode("utf-8", "replace")))
+                hdr = next(r)
+                col = {h: i for i, h in enumerate(hdr)}
+                dates = [(i, h) for i, h in enumerate(hdr) if re.match(r"\d{4}-\d{2}-\d{2}$", h)]
+                for row in r:
+                    key = (row[col["RegionName"]].strip().lower(), row[col["State"]].strip().upper())
+                    pts = [(h, M.num(row[i])) for i, h in dates if i < len(row) and M.num(row[i]) is not None]
+                    if key in out:
+                        out[key] = None  # two cities with one name in a state: don't guess
+                    else:
+                        out[key] = pts
+            self.t[kind] = (out, url)
+            M.log(f"Zillow {kind.upper()} cities: {sum(1 for v in out.values() if v)} cities")
+
+    def metrics(self, name, st, add):
+        for kind, (out, url) in self.t.items():
+            pts = out.get((name.lower(), st))
+            if pts:
+                S._series_metrics(add, pts, kind, S.ZILLOW_PAGE)
+
+
+def build_towns(acs, cpi, cm, places, built_ids, rank_pool, peers, pop_vintage):
+    """A page for every town or census-designated place with at least TOWN_MIN_POP people (ACS 5-year), with its
+    own Census figures, population estimates (incorporated towns), Zillow values and rents, and CMBS loans; the
+    county and metro it sits in supply what isn't published for towns (jobs, unemployment, wages)."""
+    yr = None
+    for y in (acs.latest, acs.latest - 1):
+        data, _ = acs.load(y, "acs5", "place")
+        if data:
+            yr = y
+            break
+    if not yr:
+        M.log("Towns: no ACS 5-year place data; town pages skipped")
+        return {}
+    big = {code for code, rec in data.items() if (acs.clean(rec.get("B01003_001E")) or 0) >= TOWN_MIN_POP}
+    # population estimates for incorporated places
+    est, est_url = {}, None
+    for v in (pop_vintage, pop_vintage - 1):
+        if not v:
+            continue
+        est_url = SUBEST.format(v=v)
+        body = M.cached(est_url, f"sub-est{v}.csv", 180)
+        if body:
+            for r in csv.DictReader(io.StringIO(body.decode("latin-1"))):
+                if r.get("SUMLEV") in ("162", "170") and r.get("PLACE") not in (None, "", "00000", "99990"):
+                    est[r["STATE"].zfill(2) + r["PLACE"].zfill(5)] = (v, r)
+            break
+    zc = CityZillow()
+    done = {}
+    t0 = time.time()
+    for p in places:
+        code = p["id"].split("-", 1)[1]
+        counties = [x for x in p["go"] if x.startswith("county-") and x in built_ids]
+        cbsas = [x for x in p["go"] if x.startswith("cbsa-") and x in built_ids]
+        if code not in big or not (counties or cbsas):
+            continue
+        name = p["name"]
+        st_abbr = name.rsplit(", ", 1)[-1][:2]
+        g = M.Geo(name, "place", code, [code[:2]])
+        g.label = name
+        records, M.TS[:] = [], []
+
+        def add(metric, value, period, url, g=g):
+            if metric not in M.METRICS:
+                return
+            label, unit, source, page = M.METRICS[metric]
+            records.append({"location": g.label, "typed_as": g.label, "geo_level": "place", "geo_code": g.code,
+                            "metric": metric, "label": label, "value": None if value is None else round(value, 3),
+                            "unit": unit, "period": period, "source": source, "source_page": page,
+                            "request": M.redact(url or ""), "retrieved": M.NOW.strftime("%Y-%m-%d %H:%M")})
+        try:
+            acs.metrics(g, add, cpi)
+        except Exception as e:  # noqa: BLE001
+            M.log(f"{name}: ACS failed: {e}")
+        rec = data.get(code) or {}
+        if code in est:
+            v, r = est[code]
+            p_now, p1, p5 = (M.num(r.get(f"POPESTIMATE{y}")) for y in (v, v - 1, v - 5))
+            add("pop_k", p_now / 1000 if p_now else None, f"July 1, {v} (Vintage {v})", est_url)
+            if p_now and p1:
+                add("pop_g1", M.pct(p_now, p1), f"{v - 1}-{v}", est_url)
+            if p_now and p5:
+                add("pop_g5", M.pct(p_now, p5), f"{v - 5}-{v}", est_url)
+            M.ts_add(g, "Population", [(y, M.num(r.get(f"POPESTIMATE{y}"))) for y in range(2020, v + 1)],
+                     "Census Population Estimates")
+        else:  # census-designated places (e.g. Towson) get no yearly estimate: use the 5-year survey
+            pa = acs.clean(rec.get("B01003_001E"))
+            add("pop_k", pa / 1000 if pa else None, f"{yr - 4}-{yr} ACS 5-year (no yearly estimate for unincorporated places)",
+                acs.page_url(yr, "acs5", g))
+        try:
+            zc.metrics(name.rsplit(", ", 1)[0].split(" (")[0], st_abbr, add)
+        except Exception as e:  # noqa: BLE001
+            M.log(f"{name}: Zillow city failed: {e}")
+        cm_list = None
+        if cm and cm.props:
+            cm_list = cm.town(name.split(" (")[0], code[:2], add)
+        seen = {}
+        for r in records:
+            seen[r["metric"]] = r
+        doc = location_json(g, list(seen.values()), list(M.TS), parents=counties + cbsas)
+        doc["peer"], doc["failed"], doc["notes"] = "place", {}, []
+        if cm_list:
+            doc["cmbs"] = cm_list
+        peers[doc["id"]] = "place"
+        for k, v in doc["metrics"].items():
+            if isinstance(v.get("value"), (int, float)):
+                rank_pool.setdefault(("place", k), []).append((v["value"], doc["id"]))
+        (DATA / "loc" / f"{doc['id']}.json").write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
+        pk = doc["metrics"].get("pop_k", {}).get("value")
+        done[p["id"]] = round(pk * 1000) if pk else 0
+        if len(done) % 500 == 0:
+            print(f"  towns: {len(done)} ({time.time() - t0:.0f}s)", flush=True)
+    M.log(f"Towns: {len(done)} town pages (places with {TOWN_MIN_POP:,}+ people, ACS {yr - 4}-{yr})")
+    return done
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", nargs="*", help="CBSA or county codes to build (testing)")
@@ -740,6 +881,16 @@ def main():
         if i % 100 == 0:
             print(f"  {i + 1}/{len(geos)} {g.label} ({time.time() - t0:.0f}s)", flush=True)
 
+    print("Building town pages...", flush=True)
+    county_names = {g.code: g.label for g in geos if g.level == "county"}
+    places = places_index(county_to_cbsa, {}, county_names)
+    known = set(names)
+    try:
+        towns = build_towns(acs, cpi, cm, places, known, rank_pool, peers, pop.vintage)
+    except Exception as e:  # noqa: BLE001  towns are extra: never lose the rest of the build over them
+        M.log(f"Towns: failed ({e}); town pages skipped")
+        towns = {}
+
     print("Ranking every figure against its peers...", flush=True)
     ranks = {}  # id -> {metric: [rank, of]}  (1 = highest value)
     for (peer, k), vals in rank_pool.items():
@@ -760,12 +911,12 @@ def main():
         f.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
 
     print("Building town lookup...", flush=True)
-    county_names = {g.code: g.label for g in geos if g.level == "county"}
-    places = places_index(county_to_cbsa, {}, county_names)
-    known = set(names)
     county_entry_names = {e["name"].lower() for e in search if e["type"] == "county"}
     for p in places:
         p["go"] = [x for x in p["go"] if x in known]
+        if p["id"] in towns:  # a town with its own page: open it first, with its county and metro beside it
+            p["go"] = [p["id"]] + p["go"]
+            p["p"] = towns[p["id"]]
         # "Baltimore city, MD" is both a place and a county: keep the county entry only
         if p["go"] and p["name"].lower() not in county_entry_names:
             search.append(p)

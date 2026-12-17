@@ -557,6 +557,8 @@ class ACS:
             return {"for": f"metropolitan statistical area/micropolitan statistical area:{geo.code}"}
         if geo.level == "county":
             return {"for": f"county:{geo.code[2:]}", "in": f"state:{geo.code[:2]}"}
+        if geo.level == "place":
+            return {"for": f"place:{geo.code[2:]}", "in": f"state:{geo.code[:2]}"}
         return {"for": "us:1"}
 
     @staticmethod

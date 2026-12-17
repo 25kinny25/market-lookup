@@ -4,7 +4,7 @@
   let columns = []; // location documents shown as columns; the US is always added last
   let meta = null, us = null, timer = null, active = -1, context = "";
   let lens = "Overview";
-  const PEER_WORD = { metro: "metros", micro: "micro areas", county: "counties" };
+  const PEER_WORD = { metro: "metros", micro: "micro areas", county: "counties", place: "towns" };
   const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 14) ? 0 : (n % 10 < 4 ? n % 10 : 0)] || "th");
   const rankText = (v, doc) => (v && v.rank ? `${ordinal(v.rank)} of ${v.of.toLocaleString("en-US")} ${PEER_WORD[doc.peer] || ""}`.trim() : "");
   const asOf = (p) => {
@@ -35,7 +35,7 @@
     return d.name;
   };
   const placeName = (n) => n.replace(/ (CDP|city|town|village|borough|municipality)(?=,)/, "");
-  const levelTag = (d) => (d.level === "cbsa" ? (/micro/i.test(d.name) ? "Micro area" : "Metro") : d.level === "county" ? "County" : "");
+  const levelTag = (d) => (d.level === "cbsa" ? (/micro/i.test(d.name) ? "Micro area" : "Metro") : d.level === "county" ? "County" : d.level === "place" ? "Town" : "");
 
   // ---------- number formats
   const unitOf = (k) => (meta.metrics[k] || {}).unit || "";
@@ -96,6 +96,7 @@
     const hit = Object.keys(f).find((s) => step && s.includes(step));
     if (hit) return { cls: "fail", text: "Source failed", title: `${step} failed for this place in the last refresh: ${f[hit]}` };
     if (step && (meta.down || []).includes(step)) return { cls: "fail", text: "Source down", title: `${step} returned no data in the last refresh. It will retry at the next weekly refresh.` };
+    if (doc.level === "place") return { cls: "", text: "—", title: "Published only for counties and metros. See the county column for this figure." };
     return { cls: "", text: "—", title: "Not published for this geography (or suppressed for privacy)" };
   }
 
@@ -121,7 +122,7 @@
       if (g("office_jobs_g5") != null) parts.push(`office-using jobs (finance, professional services, information) ${p1(g("office_jobs_g5"))} since 2019${vs(g("office_jobs_g5"), u("office_jobs_g5"))}`);
       else gaps.push("office-using jobs");
       out.push(parts.join("; ") + ".");
-    } else gaps.push("job growth");
+    } else if (d.level !== "place") gaps.push("job growth");
     // income
     if (g("inc_g5_real") != null || g("pcpi_g5_real") != null) {
       const k = g("inc_g5_real") != null ? "inc_g5_real" : "pcpi_g5_real";
@@ -138,7 +139,7 @@
     // risk
     const risk = [];
     if (g("unemp") != null) risk.push(`unemployment is ${g("unemp").toFixed(1)}%` + (u("unemp") != null ? ` (US ${u("unemp").toFixed(1)}%)` : ""));
-    else gaps.push("unemployment");
+    else if (d.level !== "place") gaps.push("unemployment");
     if (g("top_lq") != null && g("top_lq") >= 1.5) {
       const ind = ((d.metrics.top_lq.period || "").match(/: (.+?) \(/) || [])[1] || "one industry";
       risk.push(`jobs lean heavily on ${ind.toLowerCase()} (${g("top_lq").toFixed(1)}x the US share)`);
@@ -147,6 +148,7 @@
       risk.push(`federal government jobs are ${g("fed_jobs_share").toFixed(1)}% of all jobs, ${(g("fed_jobs_share") / u("fed_jobs_share")).toFixed(1)}x the US share`);
     if (risk.length) out.push("Risk: " + risk.join("; ") + ".");
     if (gaps.length) out.push(`Not available for ${name}: ${gaps.join(", ")}.`);
+    if (d.level === "place") out.push("Jobs, unemployment, wages and permits are published for counties and metros, not towns: see the county column.");
     return out.slice(0, 5);
   }
   function renderTakeaways() {
@@ -223,7 +225,9 @@
     } else {
       columns = docs;
       context = hit.type === "place"
-        ? `${placeName(hit.name)} is a town, so you see the ${docs.length > 1 ? "county and metro" : "area"} it's in`
+        ? (docs[0].level === "place"
+          ? (docs.length > 1 ? `${placeName(hit.name)} is shown next to the ${docs.length > 2 ? "county and metro" : "county or metro"} it's in, because jobs and wage data are only published down to the county` : "")
+          : `${placeName(hit.name)} is a town, so you see the ${docs.length > 1 ? "county and metro" : "area"} it's in`)
         : "";
     }
     update();
