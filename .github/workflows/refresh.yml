@@ -26,6 +26,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # checked first so a Pages setting problem shows up in seconds, not after the whole pull
+      - uses: actions/configure-pages@v5
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -63,7 +66,6 @@ jobs:
           path: pipeline/build_log.txt
           if-no-files-found: ignore
 
-      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
