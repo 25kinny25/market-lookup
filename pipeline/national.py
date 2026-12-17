@@ -36,6 +36,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import market_pull as M  # noqa: E402  (shared helpers, metric definitions and per-source maths)
+import market_sources as S  # noqa: E402  (Zillow, Redfin, Apartment List)
 
 SITE = HERE.parent / "site"
 DATA = SITE / "data"
@@ -235,8 +236,8 @@ class BulkACS(M.ACS):
         for label, nums_, den, sub in order:
             for survey in ("acs1", "acs5"):
                 key = (year, survey, geo.level, label)
+                vars_ = nums_ + ([den] if den else [])
                 if key not in self.edu_store:
-                    vars_ = nums_ + ([den] if den else [])
                     d, u = self.bulk(year, survey + sub, geo.level, vars_)
                     self.edu_store[key] = (d or {}, u)
                 d, u = self.edu_store[key]
@@ -523,6 +524,11 @@ def main():
            if any(r.get("own_code") == "5" for r in (qcew_load_year(y).get("C1258") or qcew_load_year(y).get("C3562") or []))]
     M.qcew_metrics.detail_year = yrs[0] if yrs else None
     permits = M.Permits()
+    company = None
+    if S.enabled():
+        S.register()
+        SECTIONS.extend([S.SECTION, S.FED_SECTION])
+        company = S.company_metrics
 
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / "loc").mkdir(exist_ok=True)
@@ -548,7 +554,8 @@ def main():
                          ("permits", lambda: permits.metrics(g, add, acs)),
                          ("FRED", lambda: M.fred_metrics(g, add)),
                          ("HUD", lambda: M.hud_metrics(g, add)),
-                         ("BEA", lambda: M.bea_metrics(g, add))):
+                         ("BEA", lambda: M.bea_metrics(g, add)),
+                         ("Zillow, Redfin and Apartment List", lambda: company and company(g, add))):
             try:
                 fn()
             except Exception as e:

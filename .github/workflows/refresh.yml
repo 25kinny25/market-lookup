@@ -47,6 +47,7 @@ jobs:
           FRED_API_KEY:   ${{ secrets.FRED_API_KEY }}
           HUD_API_TOKEN:  ${{ secrets.HUD_API_TOKEN }}
           BEA_API_KEY:    ${{ secrets.BEA_API_KEY }}
+          COMPANY_SOURCES: ${{ vars.COMPANY_SOURCES }}
         run: |
           if [ -n "${{ inputs.only }}" ]; then
             python pipeline/national.py --only ${{ inputs.only }}

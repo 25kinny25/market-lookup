@@ -31,6 +31,10 @@
       case "$/month": return "$" + Math.round(v).toLocaleString("en-US") + "/mo";
       case "thousands": return n1(v) + "K";
       case "ratio": return v.toFixed(2);
+      case "count": return Math.round(v).toLocaleString("en-US");
+      case "days": return Math.round(v) + " days";
+      case "months": return n1(v) + " mo";
+      case "thousand sq ft": return Math.round(v).toLocaleString("en-US") + "K sf";
       default: return sign(v, n1(v));
     }
   }

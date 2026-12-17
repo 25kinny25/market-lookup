@@ -1336,6 +1336,17 @@ def run(locations):
         log("CPI not available: real income growth is skipped")
 
     permits = Permits()
+    company = None
+    try:
+        import market_sources as S
+        S.M = sys.modules[__name__]  # share this module's tables even when run as a script
+        if S.enabled():
+            S.register()
+            company = S.company_metrics
+        else:
+            log("Zillow, Redfin and Apartment List are switched off (company_sources = off)")
+    except ImportError:
+        log("market_sources.py not found next to this script: Zillow, Redfin and Apartment List skipped")
     records, employment = [], []
     stamp = NOW.strftime("%Y-%m-%d %H:%M")
     for g in geos:
@@ -1357,7 +1368,8 @@ def run(locations):
                          ("permits", lambda: permits.metrics(g, add, acs)),
                          ("FRED", lambda: fred_metrics(g, add)),
                          ("HUD", lambda: hud_metrics(g, add)),
-                         ("BEA", lambda: bea_metrics(g, add))):
+                         ("BEA", lambda: bea_metrics(g, add)),
+                         ("Zillow, Redfin and Apartment List", lambda: company and company(g, add))):
             try:
                 fn()
             except Exception as e:  # keep going: one broken source should not stop the rest

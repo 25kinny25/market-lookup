@@ -2,7 +2,8 @@
 
 Type any US metro, county, or town and get its market data, with sources, on one page:
 population and migration, jobs, unemployment and wages by industry, incomes, housing and rents,
-home prices, building permits, GDP and HUD fair market rents. Each figure links to the
+home prices, building permits, GDP and HUD fair market rents. It also includes market rents, home
+values and sales activity from Zillow, Redfin and Apartment List, and the federal leases in GSA's inventory. Each figure links to the
 government source it came from and shows the period it covers.
 
 ## How it works
@@ -42,6 +43,17 @@ The website only talks to the data through `site/api.js`, using three calls: `me
 2. In `site/config.js`, change `mode: "static"` to `mode: "live"` and set `base` to the server's URL.
 
 You don't need to change anything else on the site.
+
+## Company data and its terms
+
+Zillow Research, the Redfin Data Center and Apartment List publish free national files, and the
+pipeline reads them directly (`pipeline/market_sources.py`). Every figure is labelled with its
+source. Redfin's download page says its data is for non-commercial use with attribution. Check
+that this fits how you use the site. To leave all three out, set the repository variable or
+environment variable `COMPANY_SOURCES=off`.
+
+GSA's lease inventory (federal government leases, with square footage and expiry dates) comes from
+data.gov and is refreshed weekly. Each lease is placed in a county using its city name.
 
 ## Known gaps
 
