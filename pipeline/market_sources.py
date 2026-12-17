@@ -251,10 +251,10 @@ class AptList:
         for u in re.findall(r"(?:https?:)?//[^\"'\s<>]+?\.csv", html):
             u = "https:" + u if u.startswith("//") else u
             name = u.rsplit("/", 1)[-1].lower()
-            if "rent_estimates" in name and "rent" not in self.links:
-                self.links["rent"] = u
-            elif "vacancy" in name and "vacancy" not in self.links:
-                self.links["vacancy"] = u
+            if re.match(r"apartment_list_rent_estimates_\d{4}_\d{2}\.csv$", name):  # not the _summary file
+                self.links["rent"] = max(self.links.get("rent", ""), u, key=lambda x: x.rsplit("/", 1)[-1])
+            elif re.match(r"apartment_list_vacancy_index_\d{4}_\d{2}\.csv$", name):
+                self.links["vacancy"] = max(self.links.get("vacancy", ""), u, key=lambda x: x.rsplit("/", 1)[-1])
         if not self.links:
             M.log("Apartment List: no download links found on its data page (it may have changed); skipped")
         return self.links
@@ -314,9 +314,20 @@ class AptList:
 
 # --------------------------------------------------------------------------- GSA federal leases
 
-IOLP_PACKAGE = "https://catalog.data.gov/api/3/action/package_show?id=inventory-of-owned-and-leased-properties-iolp"
+IOLP_PAGE = "https://catalog.data.gov/dataset/inventory-of-owned-and-leased-properties-iolp"
 PLACE_SUFFIX = re.compile(r"\s+(city|town|village|borough|cdp|municipality|township|city and borough|"
                           r"unified government|consolidated government|metropolitan government|urban county)(\s*\(.*\))?$", re.I)
+
+
+def _iso_date(x):
+    """'7/26/2034', a datetime, or '2034-07-26' -> '2034-07-26' ('' if unreadable)."""
+    if hasattr(x, "date"):
+        return x.date().isoformat()
+    t = str(x or "").strip()
+    m = re.match(r"(\d{1,2})/(\d{1,2})/(\d{4})", t)
+    if m:
+        return f"{m.group(3)}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
+    return t[:10] if re.match(r"\d{4}-\d{2}-\d{2}", t) else ""
 
 
 class FederalLeases:
@@ -330,19 +341,16 @@ class FederalLeases:
         self.asof = ""
 
     def _lease_url(self):
-        status, body = M.http(IOLP_PACKAGE)
-        try:
-            res = json.loads(body)["result"]["resources"]
-        except Exception:
-            M.log("GSA leases: data.gov did not return the file list; skipped")
+        """The current weekly file's link, read off the data.gov dataset page (its name carries the date)."""
+        status, body = M.http(IOLP_PAGE)
+        html = (body or b"").decode("utf-8", "replace")
+        links = sorted(set(re.findall(r"https://inventory\.data\.gov/[^\"'\s<>]+?iolp-leases\.xlsx", html)))
+        if not links:
+            M.log("GSA leases: no lease file link on the data.gov page (it may have changed); skipped")
             return None
-        for r in res:
-            nm = (r.get("name") or "") + " " + (r.get("url") or "")
-            if "lease" in nm.lower() and (r.get("format") or "").lower() in ("xlsx", "xls", "csv"):
-                self.asof = (re.search(r"(\d{4})\s*-\s*(\d{2})\s*-\s*(\d{2})", r.get("name") or "") or [None])[0] or ""
-                self.asof = re.sub(r"\s", "", self.asof)
-                return r["url"]
-        return None
+        m = re.search(r"(\d{4}-\d{2}-\d{2})-iolp-leases", links[-1])
+        self.asof = m.group(1) if m else ""
+        return links[-1]
 
     def _city_counties(self):
         """('towson', 'MD') -> ['24005']"""
@@ -388,7 +396,7 @@ class FederalLeases:
             city, st = str(r[ci] or "").strip(), str(r[cs] or "").strip().upper()[:2]
             sf = M.num(r[csf]) or 0
             exp = r[cexp] if cexp is not None else None
-            exp = exp.date().isoformat() if hasattr(exp, "date") else str(exp or "")[:10]
+            exp = _iso_date(exp)
             rec = (sf, exp)
             self.us.append(rec)
             counties = places.get((_norm(PLACE_SUFFIX.sub("", city)), st))
