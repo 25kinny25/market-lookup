@@ -41,44 +41,86 @@ import market_sources as S  # noqa: E402  (Zillow, Redfin, Apartment List)
 SITE = HERE.parent / "site"
 DATA = SITE / "data"
 
-SECTIONS = [  # how the website groups the metrics
-    ("People and households", ["pop_k", "pop_g5", "pop_cagr5", "pop_g1", "pop_accel", "net_mig_per1k", "intl_mig_per1k",
-                               "households_k", "hh_g5", "median_age", "age65_share", "ba_share", "ba_share_chg"]),
-    ("Jobs and industries", ["jobs_k", "job_g1", "job_g1_prior", "job_accel", "job_g5", "job_cagr", "unemp", "unemp_chg",
-                             "lfpr", "wfh_share", "office_jobs_g5", "office_jobs_share", "health_jobs_g5",
-                             "retail_jobs_g5", "industrial_jobs_g5", "leisure_jobs_g5", "estabs_g5", "gdp_cagr5"]),
-    ("Income and pay", ["med_hhi", "inc_g5_real", "pcpi", "pcpi_g5", "avg_pay", "avg_pay_g5_real"]),
-    ("Housing, rents and supply", ["renter_share", "rental_vacancy", "median_rent", "rent_g5_real", "rent_to_income",
-                                   "fmr_1br", "fmr_2br", "fmr_g1", "fmr_cagr5", "home_value", "hpi_g1", "hpi_cagr5",
-                                   "list_price", "list_price_g1", "inventory_g1", "rpp_housing", "permits_per1k",
-                                   "permits_per_new_hh"]),
-    ("Rates (US)", ["mortgage30", "mortgage30_chg", "treasury10"]),
+SECTIONS = [  # how the website groups the metrics: demand, supply, pricing, risk
+    ("Demand: people and households", ["pop_k", "pop_g1", "pop_g5", "pop_g10", "net_mig_per1k", "intl_mig_per1k",
+                                       "households_k", "hh_g5", "median_age", "age65_share", "ba_share", "ba_share_chg"]),
+    ("Demand: jobs", ["jobs_k", "job_g1", "job_g5", "job_g10", "office_jobs_share", "office_jobs_g1", "office_jobs_g5",
+                      "office_jobs_g10", "health_jobs_g1", "health_jobs_g5", "health_jobs_g10", "retail_jobs_g5",
+                      "industrial_jobs_g5", "leisure_jobs_g5", "estabs_g5", "lfpr", "wfh_share", "gdp_cagr5"]),
+    ("Demand: income", ["med_hhi", "inc_g5_real", "pcpi", "pcpi_g5", "pcpi_g5_real", "pcpi_g10", "avg_pay", "avg_pay_g5_real"]),
+    ("Supply: housing construction", ["permits_units", "permits_g1", "permits_g5", "permits_per1k", "permits_per_new_hh",
+                                      "permits_mf_share"]),
+    ("Pricing: rents", ["zori", "zori_g1", "zori_cagr5", "al_rent", "al_rent_g1", "fmr_1br", "fmr_2br", "fmr_g1", "fmr_cagr5",
+                        "median_rent", "rent_g5_real", "rent_to_income", "renter_share", "rental_vacancy", "al_vacancy",
+                        "al_vacancy_chg"]),
+    ("Pricing: home values and sales", ["zhvi", "zhvi_g1", "zhvi_cagr5", "zhvi_g10", "hpi_g1", "hpi_cagr5", "hpi_g10",
+                                        "rf_price", "rf_price_g1", "rf_sold_g1", "rf_dom", "rf_supply", "rf_sale_to_list",
+                                        "rf_inventory_g1", "list_price", "list_price_g1", "inventory_g1", "home_value"]),
+    ("Cost of living", ["rpp_all", "rpp_housing"]),
+    ("Risk", ["unemp", "unemp_chg", "top_lq", "fed_jobs_share", "fed_lq", "job_g1_prior", "job_accel", "pop_accel"]),
+    ("Federal government leases (GSA)", ["fed_leases", "fed_lease_ksf", "fed_lease_exp24_ksf", "fed_lease_exp24_share"]),
+    ("Rates and inflation (US)", ["mortgage30", "mortgage30_chg", "treasury10", "cpi_g1"]),
 ]
 
 LENSES = {  # property type -> the key numbers to lead with, and the sections to show first
-    "Office": {"key": ["office_jobs_g5", "office_jobs_share", "job_g1", "job_g5", "unemp", "ba_share", "wfh_share",
-                       "pop_g5", "net_mig_per1k", "pcpi", "fed_lease_ksf", "fed_lease_exp24_share"],
-               "sections": ["Jobs and industries", "Federal government leases (GSA)", "Income and pay"]},
-    "Medical office": {"key": ["health_jobs_g5", "age65_share", "pop_g5", "pop_g1", "net_mig_per1k", "med_hhi",
-                               "job_g1", "unemp", "pcpi", "fed_lease_ksf", "households_k", "hh_g5"],
-                       "sections": ["People and households", "Jobs and industries", "Income and pay"]},
-    "Retail": {"key": ["med_hhi", "inc_g5_real", "pcpi", "pop_g5", "households_k", "hh_g5", "retail_jobs_g5",
-                       "job_g1", "unemp", "permits_per1k", "zhvi_g1", "net_mig_per1k"],
-               "sections": ["Income and pay", "People and households", "Housing, rents and supply"]},
-    "Industrial": {"key": ["industrial_jobs_g5", "job_g1", "job_g5", "unemp", "pop_g5", "gdp_cagr5", "estabs_g5",
-                           "avg_pay", "lfpr", "net_mig_per1k", "permits_per1k", "pcpi"],
-                   "sections": ["Jobs and industries", "People and households", "Income and pay"]},
+    "Office": {"key": ["office_jobs_g5", "office_jobs_g10", "office_jobs_share", "job_g1", "job_g10", "unemp",
+                       "ba_share", "wfh_share", "fed_jobs_share", "fed_lease_ksf", "fed_lease_exp24_share", "top_lq"],
+               "sections": ["Demand: jobs", "Risk", "Federal government leases (GSA)", "Demand: income"]},
+    "Medical office": {"key": ["health_jobs_g5", "health_jobs_g10", "age65_share", "pop_g5", "pop_g10", "net_mig_per1k",
+                               "med_hhi", "pcpi_g5_real", "job_g1", "unemp", "fed_lease_ksf", "hh_g5"],
+                       "sections": ["Demand: people and households", "Demand: jobs", "Demand: income"]},
+    "Retail": {"key": ["med_hhi", "inc_g5_real", "pcpi_g5_real", "pop_g5", "pop_g10", "hh_g5", "households_k",
+                       "retail_jobs_g5", "job_g1", "unemp", "permits_g5", "rpp_all"],
+               "sections": ["Demand: income", "Demand: people and households", "Supply: housing construction"]},
+    "Industrial": {"key": ["industrial_jobs_g5", "job_g1", "job_g10", "unemp", "pop_g5", "gdp_cagr5", "estabs_g5",
+                           "avg_pay", "lfpr", "top_lq", "net_mig_per1k", "permits_g5"],
+                   "sections": ["Demand: jobs", "Risk", "Demand: people and households"]},
     "Multifamily": {"key": ["zori", "zori_g1", "al_vacancy", "rental_vacancy", "renter_share", "rent_to_income",
-                            "permits_per1k", "permits_per_new_hh", "hh_g5", "job_g1", "med_hhi", "fmr_2br"],
-                    "sections": ["Housing, rents and supply", "Market data from Zillow, Redfin and Apartment List", "People and households"]},
+                            "permits_units", "permits_mf_share", "permits_per_new_hh", "hh_g5", "job_g1", "med_hhi"],
+                    "sections": ["Pricing: rents", "Supply: housing construction", "Demand: people and households"]},
 }
 
-BLIND_SPOTS = [
-    "Office, retail and industrial vacancy, rents and absorption (CoStar or broker market reports)",
-    "The commercial construction pipeline (permits here are housing units only)",
-    "Cap rates and sales comps",
-    "Submarket differences inside a metro or county",
+BLIND_SPOTS = [  # what free data can't tell you, and where a user would get it
+    {"item": "Office, industrial and retail vacancy, availability and asking rents",
+     "where": "Broker quarterly market reports (free PDFs from CBRE, JLL, Cushman & Wakefield, Colliers, Newmark, "
+              "MacKenzie for Baltimore), or a paid service such as CoStar"},
+    {"item": "Leasing activity, net absorption and lease comps (rents paid, concessions, terms)",
+     "where": "Broker quarterly reports for absorption; lease comps from CoStar or CompStak, or local brokers"},
+    {"item": "Cap rates and investment sale comps",
+     "where": "CBRE Cap Rate Survey (free, semiannual), broker investment reports, MSCI Real Capital Analytics or CoStar"},
+    {"item": "Commercial construction pipeline (office, industrial, retail under construction or proposed)",
+     "where": "Broker reports, county planning and permit portals (Baltimore County Permits and Development "
+              "Management), Dodge Construction Network or CoStar"},
+    {"item": "Building-level data: ownership, assessed value, sale history and deeds",
+     "where": "County assessor records; in Maryland, SDAT Real Property Search and MD iMAP parcel data (free)"},
+    {"item": "Tenant names, lease expirations and occupancy by building",
+     "where": "CoStar or Reonomy, building owners and local brokers. GSA's federal leases are the only free tenant list "
+              "and are included above"},
+    {"item": "Submarket differences inside a county or metro (e.g. Towson vs Hunt Valley)",
+     "where": "Broker submarket reports; ZIP-level Census and Zillow data can help for residential demand"},
 ]
+
+
+def step_of(source):
+    """Which build step produces a metric, from its source name (matches the step names in main)."""
+    for key, step in (("Population Estimates", "population"), ("ACS", "ACS"), ("QCEW", "QCEW"), ("Current Employment", "BLS"),
+                      ("Unemployment", "BLS"), ("Consumer Price", "BLS"), ("Building Permits", "permits"), ("HUD", "HUD"),
+                      ("BEA Regional (", "BEA"), ("GDP by county", "BEA"), ("via FRED", "FRED"), ("Zillow", "Zillow"),
+                      ("Redfin", "Redfin"), ("Apartment List", "Apartment List"), ("GSA", "GSA")):
+        if key in source:
+            return step
+    return ""
+
+
+# +1: higher is better for a landlord/investor's demand case; -1: lower is better; 0: depends (prices, rents, sizes)
+BETTER = {k: 1 for k in ("pop_g1", "pop_g5", "pop_g10", "pop_cagr5", "pop_accel", "net_mig_per1k", "intl_mig_per1k", "hh_g5",
+                         "ba_share", "ba_share_chg", "job_g1", "job_g5", "job_g10", "job_cagr", "job_accel", "job_g1_prior",
+                         "office_jobs_g1", "office_jobs_g5", "office_jobs_g10", "health_jobs_g1", "health_jobs_g5",
+                         "health_jobs_g10", "retail_jobs_g5", "industrial_jobs_g5", "leisure_jobs_g5", "estabs_g5", "lfpr",
+                         "gdp_cagr5", "med_hhi", "inc_g5_real", "pcpi", "pcpi_g5", "pcpi_g5_real", "pcpi_g10", "avg_pay",
+                         "avg_pay_g5_real")}
+BETTER.update({k: -1 for k in ("unemp", "unemp_chg", "top_lq", "fed_lq", "fed_jobs_share", "rent_to_income",
+                               "fed_lease_exp24_share")})
 
 
 def loc_id(geo):
@@ -156,14 +198,20 @@ def places_index(county_to_cbsa, cbsa_names, county_names):
                 continue
             key = fips + pf
             county = fips + r["COUNTYFP"].zfill(3)
-            p = out.setdefault(key, {"name": f"{r['PLACENAME']}, {abbr}", "counties": []})
+            kind = "CDP" if r.get("PLACENAME", "").endswith(" CDP") else ""
+            clean = S.PLACE_SUFFIX.sub("", r["PLACENAME"]).strip() or r["PLACENAME"]
+            p = out.setdefault(key, {"name": f"{clean}, {abbr}", "counties": [], "cdp": kind})
             if county not in p["counties"]:
                 p["counties"].append(county)
-    items = []
-    for key, p in out.items():
+    items, seen = [], {}
+    for key, p in sorted(out.items(), key=lambda kv: kv[1]["cdp"]):  # incorporated places before CDPs of the same name
         cbsas = sorted({county_to_cbsa[c] for c in p["counties"] if c in county_to_cbsa})
-        items.append({"id": f"place-{key}", "name": p["name"], "type": "place",
-                      "go": [f"county-{c}" for c in p["counties"] if c in county_names] + [f"cbsa-{c}" for c in cbsas]})
+        go = [f"county-{c}" for c in p["counties"] if c in county_names] + [f"cbsa-{c}" for c in cbsas]
+        name = p["name"]
+        if name in seen and p["counties"]:  # two places with one name in a state: say which county
+            name = f"{name} ({county_names.get(p['counties'][0], '').split(',')[0]})"
+        seen[name] = True
+        items.append({"id": f"place-{key}", "name": name, "type": "place", "go": go})
     return items
 
 
@@ -275,7 +323,7 @@ class BulkACS(M.ACS):
 
 
 # QCEW: one file per industry holds every area, so ~25 industries x 3 years replace thousands of area files
-QCEW_CODES = ["10", "1013", "1021", "1022", "1023", "1024", "1026", "31-33", "42", "44-45", "48-49",
+QCEW_CODES = ["10", "1011", "1012", "1013", "1021", "1022", "1023", "1024", "1025", "1026", "1027", "31-33", "42", "44-45", "48-49",
               "51", "52", "53", "54", "55", "56", "62", "621", "622", "71", "72"]
 _qcew = {}  # year -> {area: [rows]}
 QCEW_KEEP = ("own_code", "industry_code", "annual_avg_emplvl", "avg_annual_pay", "annual_avg_estabs", "disclosure_code")
@@ -293,7 +341,7 @@ def qcew_load_year(year):
             continue
         got += 1
         for r in csv.DictReader(io.StringIO(body.decode("utf-8", "replace"))):
-            if r.get("own_code") not in ("0", "5"):
+            if r.get("own_code") not in ("0", "1", "5"):
                 continue
             by_area.setdefault(r["area_fips"], []).append({k: r.get(k) for k in QCEW_KEEP})
     _qcew[year] = by_area
@@ -375,6 +423,7 @@ FRED_FAMILIES = {  # prefix -> (example series for a metro, for a county)
     "MEDLISPRI": ("MEDLISPRI12580", "MEDLISPRI24005"),
     "ACTLISCOU": ("ACTLISCOU12580", "ACTLISCOU24005"),
     "RPPSERVERENT": ("RPPSERVERENT12580", None),
+    "RPPALL": ("RPPALL12580", None),
 }
 
 
@@ -396,7 +445,7 @@ def bulk_fred_obs_factory(per_series):
         last = LATEST[example]
         if not last:
             return None, f"https://fred.stlouisfed.org/series/{sid}"
-        dates = [months_back(last, 60), months_back(last, 12), last]
+        dates = [months_back(last, 120), months_back(last, 60), months_back(last, 12), last]
         fam = geofred_family(example, level, dates)
         if not fam:  # GeoFRED unavailable for this family: one request per series instead (slower, same data)
             return per_series(sid, start)
@@ -534,9 +583,10 @@ def main():
             ids += [f"LAUMC{st}{g.code}00000003" for st in g.states]
         else:
             ids += M.ces_ids(g) + M.laus_ids(g)
-    bls = M.bls_series(sorted(set(ids)), 2019, M.THIS_YEAR)
+    bls = M.bls_series(sorted(set(ids)), 2014, M.THIS_YEAR)
     cpi = M.annual(bls.get("CUUR0000SA0", []))
     M.qcew_metrics.cpi = cpi
+    M.bea_metrics.cpi = cpi
     for g in geos:  # micro areas use LAUS "MC" codes
         if getattr(g, "micro", False):
             g_ids = [f"LAUMC{st}{g.code}00000003" for st in g.states]
@@ -557,7 +607,7 @@ def main():
     company = None
     if S.enabled():
         S.register()
-        SECTIONS.extend([S.SECTION, S.FED_SECTION])
+        pass  # their metrics sit inside the pricing and GSA sections above
         company = S.company_metrics
 
     DATA.mkdir(parents=True, exist_ok=True)
@@ -566,8 +616,10 @@ def main():
     search = []
     t0 = time.time()
     rank_pool, peers, log_mark = {}, {}, len(M.LOG)
+    steps_with_data = set()  # a step that produced nothing anywhere is reported as down for this build
     for i, g in enumerate(geos):
         records, M.TS[:] = [], []
+        failed = {}
         employment = []
         CURRENT["level"] = g.level
 
@@ -591,6 +643,11 @@ def main():
                 fn()
             except Exception as e:
                 M.log(f"{g.label}: {step} failed: {e}")
+                failed[step] = str(e)[:160]
+        for line in M.LOG[log_mark:]:  # company sources fail one at a time without raising
+            mm = re.match(re.escape(g.label) + r": (Zillow|Redfin|AptList|FederalLeases) failed: (.*)", line.strip())
+            if mm:
+                failed[{"AptList": "Apartment List", "FederalLeases": "GSA"}.get(mm.group(1), mm.group(1))] = mm.group(2)[:160]
         seen = {}
         for r in records:
             seen[r["metric"]] = r
@@ -599,6 +656,8 @@ def main():
             parents = [f"cbsa-{g.cbsa}"]
         doc = location_json(g, list(seen.values()), list(M.TS), parents)
         doc["notes"] = [n.strip() for n in M.LOG[log_mark:] if g.label in n]
+        doc["failed"] = failed
+        steps_with_data.update(step_of(r["source"]) for r in seen.values() if r["value"] is not None)
         log_mark = len(M.LOG)
         peer = "us" if g.level == "us" else ("micro" if getattr(g, "micro", False) else "metro") if g.level == "cbsa" else "county"
         peers[doc["id"]] = peer
@@ -608,8 +667,9 @@ def main():
                 rank_pool.setdefault((peer, k), []).append((v["value"], doc["id"]))
         (DATA / "loc" / f"{doc['id']}.json").write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
         if g.level != "us":
-            search.append({"id": doc["id"], "name": g.label, "type": "metro" if g.level == "cbsa" else "county",
-                           "go": [doc["id"]] + parents})
+            pk = doc["metrics"].get("pop_k", {}).get("value")
+            search.append({"id": doc["id"], "name": g.label, "type": ("micro" if getattr(g, "micro", False) else "metro") if g.level == "cbsa" else "county",
+                           "go": [doc["id"]] + parents, "p": round(pk * 1000) if pk else 0})
         if i % 100 == 0:
             print(f"  {i + 1}/{len(geos)} {g.label} ({time.time() - t0:.0f}s)", flush=True)
 
@@ -636,14 +696,19 @@ def main():
     county_names = {g.code: g.label for g in geos if g.level == "county"}
     places = places_index(county_to_cbsa, {}, county_names)
     known = set(names)
+    county_entry_names = {e["name"].lower() for e in search if e["type"] == "county"}
     for p in places:
         p["go"] = [x for x in p["go"] if x in known]
-        if p["go"]:
+        # "Baltimore city, MD" is both a place and a county: keep the county entry only
+        if p["go"] and p["name"].lower() not in county_entry_names:
             search.append(p)
     (DATA / "search.json").write_text(json.dumps(search, separators=(",", ":")), encoding="utf-8")
     meta = {"built": M.NOW.strftime("%Y-%m-%d %H:%M"),
-            "metrics": {k: {"label": v[0], "unit": v[1], "source": v[2], "page": v[3]} for k, v in M.METRICS.items()},
+            "metrics": {k: {"label": v[0], "unit": v[1], "source": v[2], "page": v[3], "step": step_of(v[2]),
+                            "better": BETTER.get(k, 0)} for k, v in M.METRICS.items()},
             "sections": SECTIONS, "blind_spots": BLIND_SPOTS, "lenses": LENSES,
+            "down": sorted({step_of(v[2]) for v in M.METRICS.values()} - steps_with_data - {""}
+                   - (set() if company else {"Zillow", "Redfin", "Apartment List", "GSA"})),
             "notes": [n for n in M.LOG if not any(c.label in n for c in geos)][-200:]}
     (DATA / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     (HERE / "build_log.txt").write_text("\n".join(M.LOG), encoding="utf-8")

@@ -47,6 +47,7 @@ METRICS = {
     "zhvi": ("Typical home value (Zillow Home Value Index)", "$", "Zillow Research (ZHVI)", ZILLOW_PAGE),
     "zhvi_g1": ("Typical home value change, 12 months (Zillow)", "%", "Zillow Research (ZHVI)", ZILLOW_PAGE),
     "zhvi_cagr5": ("Typical home value growth per year (CAGR), 5 years (Zillow)", "%/yr", "Zillow Research (ZHVI)", ZILLOW_PAGE),
+    "zhvi_g10": ("Typical home value change, 10 years (Zillow)", "%", "Zillow Research (ZHVI)", ZILLOW_PAGE),
     "zori": ("Typical asking rent, all rentals (Zillow Observed Rent Index)", "$/month", "Zillow Research (ZORI)", ZILLOW_PAGE),
     "zori_g1": ("Typical asking rent change, 12 months (Zillow)", "%", "Zillow Research (ZORI)", ZILLOW_PAGE),
     "zori_cagr5": ("Typical asking rent growth per year (CAGR), 5 years (Zillow)", "%/yr", "Zillow Research (ZORI)", ZILLOW_PAGE),
@@ -135,6 +136,9 @@ def _series_metrics(add, pts, key, url, period_fmt=lambda d: d[:7]):
         add(f"{key}_g1", M.pct(v, a1), f"{period_fmt(d)}, 12 months", url)
     if a5 and f"{key}_cagr5" in METRICS:
         add(f"{key}_cagr5", M.cagr(v, a5, 5), f"{period_fmt(d)}, 5 years", url)
+    a10 = next((by[k] for k in by if k.startswith(f"{y-10}-{m}")), None)
+    if a10 and f"{key}_g10" in METRICS:
+        add(f"{key}_g10", M.pct(v, a10), f"{y-10}-{m} to {period_fmt(d)}", url)
 
 
 # --------------------------------------------------------------------------- Zillow
@@ -446,4 +450,4 @@ def company_metrics(geo, add):
         try:
             s.metrics(geo, add)
         except Exception as e:
-            M.log(f"{geo.name}: {type(s).__name__} failed: {e}")
+            M.log(f"{getattr(geo, 'label', geo.name)}: {type(s).__name__} failed: {e}")

@@ -38,6 +38,7 @@ import configparser
 import csv
 import datetime as dt
 import difflib
+import email.utils
 import io
 import json
 import os
@@ -78,6 +79,7 @@ FIPS_TO_ABBR = {v[0]: k for k, v in STATES.items()}
 METRICS = {
     "pop_k": ("Population (thousands)", "thousands", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
     "pop_g5": ("Population growth, 5 years", "%", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
+    "pop_g10": ("Population growth, 10 years", "%", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
     "net_mig_per1k": ("Net domestic migration per 1,000 residents per year", "per 1,000", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
     "intl_mig_per1k": ("Net international migration per 1,000 residents per year", "per 1,000", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
     "households_k": ("Households (thousands)", "thousands", "Census ACS (B11001)", "https://data.census.gov/table?q=B11001"),
@@ -99,7 +101,15 @@ METRICS = {
     "jobs_k": ("Nonfarm jobs (thousands)", "thousands", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
     "job_g1": ("Job growth, last 12 months", "%", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
     "job_g5": ("Job growth since 2019", "%", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
+    "job_g10": ("Job growth, 10 years", "%", "BLS Current Employment Statistics", "https://www.bls.gov/sae/"),
     "office_jobs_g5": ("Office-using job growth since 2019 (private information, finance, professional services)", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
+    "office_jobs_g1": ("Office-using job growth, 1 year", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
+    "office_jobs_g10": ("Office-using job growth, 10 years", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
+    "health_jobs_g1": ("Healthcare job growth, 1 year", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
+    "health_jobs_g10": ("Healthcare job growth, 10 years", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
+    "fed_jobs_share": ("Federal government share of all jobs", "%", "BLS QCEW (federal ownership)", "https://www.bls.gov/cew/"),
+    "fed_lq": ("Federal job concentration vs US (location quotient, US = 1.0)", "ratio", "BLS QCEW", "https://www.bls.gov/cew/"),
+    "top_lq": ("Most concentrated industry vs US (location quotient, US = 1.0)", "ratio", "BLS QCEW", "https://www.bls.gov/cew/"),
     "office_jobs_share": ("Office-using share of private jobs", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
     "health_jobs_g5": ("Healthcare job growth since 2019 (private NAICS 62)", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
     "retail_jobs_g5": ("Retail trade job growth since 2019 (private NAICS 44-45)", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
@@ -111,6 +121,10 @@ METRICS = {
     "unemp": ("Unemployment rate", "%", "BLS Local Area Unemployment Statistics", "https://www.bls.gov/lau/"),
     "unemp_chg": ("Unemployment rate change, 12 months", "pts", "BLS Local Area Unemployment Statistics", "https://www.bls.gov/lau/"),
     "permits_per1k": ("Housing units permitted per 1,000 residents per year", "per 1,000", "Census Building Permits Survey", "https://www.census.gov/construction/bps/"),
+    "permits_units": ("Housing units permitted, latest year", "count", "Census Building Permits Survey", "https://www.census.gov/construction/bps/"),
+    "permits_g1": ("Housing units permitted, change vs prior year", "%", "Census Building Permits Survey", "https://www.census.gov/construction/bps/"),
+    "permits_g5": ("Housing units permitted, change vs 5 years earlier", "%", "Census Building Permits Survey", "https://www.census.gov/construction/bps/"),
+    "permits_mf_share": ("Share of permitted units in apartment buildings (5+ units)", "%", "Census Building Permits Survey", "https://www.census.gov/construction/bps/"),
     "permits_per_new_hh": ("Housing units permitted per household added", "ratio", "Census Building Permits Survey and ACS", "https://www.census.gov/construction/bps/"),
     "pop_cagr5": ("Population growth per year (CAGR), 5 years", "%/yr", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
     "pop_g1": ("Population growth, latest year", "%", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
@@ -124,6 +138,11 @@ METRICS = {
     "list_price_g1": ("Median listing price change, 12 months", "%", "Realtor.com via FRED", "https://fred.stlouisfed.org/"),
     "inventory_g1": ("Active home listings change, 12 months", "%", "Realtor.com via FRED", "https://fred.stlouisfed.org/"),
     "gdp_cagr5": ("Real GDP growth per year (CAGR), 5 years", "%/yr", "BEA GDP by county and metro (BEA API, or FRED if no BEA key)", "https://fred.stlouisfed.org/"),
+    "rpp_all": ("Overall price level (Regional Price Parity, US = 100)", "index", "BEA Regional Price Parities via FRED", "https://fred.stlouisfed.org/"),
+    "hpi_g10": ("House price growth, 10 years (FHFA)", "%", "FHFA House Price Index via FRED", "https://fred.stlouisfed.org/"),
+    "pcpi_g10": ("Per-capita personal income growth, 10 years (nominal)", "%", "BEA Regional (CAINC1)", "https://apps.bea.gov/regional/"),
+    "pcpi_g5_real": ("Real per-capita personal income growth, 5 years", "%", "BEA Regional (CAINC1) and BLS CPI-U", "https://apps.bea.gov/regional/"),
+    "cpi_g1": ("Consumer prices, 12-month change (US CPI-U)", "%", "BLS Consumer Price Index", "https://www.bls.gov/cpi/"),
     "rpp_housing": ("Housing cost level (US = 100)", "index", "BEA Regional Price Parities via FRED", "https://fred.stlouisfed.org/"),
     "mortgage30": ("30-year mortgage rate (US)", "%", "Freddie Mac via FRED", "https://fred.stlouisfed.org/series/MORTGAGE30US"),
     "mortgage30_chg": ("30-year mortgage rate change, 12 months (US)", "pts", "Freddie Mac via FRED", "https://fred.stlouisfed.org/series/MORTGAGE30US"),
@@ -194,7 +213,7 @@ def http(url, data=None, headers=None, tries=5, timeout=90):
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
-            if e.code in (400, 404, 204):
+            if e.code in (400, 404, 204, 304):
                 try:
                     return e.code, e.read()
                 except Exception:
@@ -208,13 +227,35 @@ def http(url, data=None, headers=None, tries=5, timeout=90):
 
 
 def cached(url, name, max_age_days=30):
-    """Download a file once and keep it in ./cache."""
+    """Download a file and keep it in ./cache. A cached copy is never trusted blindly: unless it is a
+    closed historical file (max_age_days >= 3650), the source is asked whether it changed since we saved
+    it (If-Modified-Since), so a re-release at the same address is always picked up. max_age_days is
+    the hard limit after which the file is downloaded again regardless."""
     CACHE.mkdir(exist_ok=True)
     p = CACHE / name
-    if p.exists() and (time.time() - p.stat().st_mtime) < max_age_days * 86400 and p.stat().st_size > 0:
-        return p.read_bytes()
+    have = p.exists() and p.stat().st_size > 0
+    if have and (time.time() - p.stat().st_mtime) < max_age_days * 86400:
+        if max_age_days >= 3650 or (time.time() - p.stat().st_mtime) < 6 * 3600:
+            return p.read_bytes()
+        since = email.utils.formatdate(p.stat().st_mtime, usegmt=True)
+        try:
+            status, body = http(url, headers={"If-Modified-Since": since}, tries=3)
+        except RuntimeError:
+            log(f"Could not check {redact(url)} for a newer release; using the copy saved {since}")
+            return p.read_bytes()
+        if status == 304:
+            os.utime(p)  # the source confirmed our copy is its latest release
+            return p.read_bytes()
+        if status != 200 or not body:
+            log(f"{redact(url)} answered {status}; using the copy saved {since}")
+            return p.read_bytes()
+        p.write_bytes(body)
+        return body
     status, body = http(url)
     if status != 200 or not body:
+        if have:
+            log(f"Could not refresh {redact(url)}; using an older saved copy")
+            return p.read_bytes()
         return None
     p.write_bytes(body)
     return body
@@ -263,6 +304,34 @@ class PopEst:
                 break
         if not self.vintage:
             log("Population estimates: could not download a recent vintage")
+
+    URL_2010S = "https://www2.census.gov/programs-surveys/popest/datasets/2010-2019/counties/totals/co-est2019-alldata.csv"
+
+    def pop_10yr_ago(self, geo, v):
+        """Population 10 years before vintage v, from the 2010s series. Metros are summed from today's
+        counties so the boundary matches; places whose counties changed since (e.g. Connecticut) get none."""
+        y = v - 10
+        if y > 2019:
+            return None, None
+        if not hasattr(self, "_old"):
+            body = cached(self.URL_2010S, "co-est2019-alldata.csv", 3650)
+            self._old = {}
+            if body:
+                for r in csv.DictReader(io.StringIO(body.decode("latin-1"))):
+                    key = "us-" + r["STATE"].zfill(2) if r.get("SUMLEV") == "040" else r["STATE"].zfill(2) + r["COUNTY"].zfill(3)
+                    self._old[key] = r
+        def one(key):
+            r = self._old.get(key)
+            return num(r.get(f"POPESTIMATE{y}")) if r else None
+        if geo.level == "county":
+            return one(geo.code), y
+        if geo.level == "cbsa":
+            vals = [one(c) for c in (geo.counties or [])]
+            return (sum(vals), y) if vals and None not in vals else (None, None)
+        if geo.level == "us":
+            vals = [one(k) for k in self._old if k.startswith("us-")]
+            return (sum(v for v in vals if v), y) if vals else (None, None)
+        return None, None
 
     def cbsa_list(self):
         return [r for r in self.cbsa_rows if r.get("LSAD", "").endswith("Statistical Area") and not r.get("MDIV")]
@@ -329,6 +398,10 @@ class PopEst:
         if all(x is not None for x in pops + intl):
             avg_pop = sum(pops) / len(pops)
             add("intl_mig_per1k", sum(intl) / len(intl) / avg_pop * 1000, f"2021-{v} average", url)
+        p10, y10 = self.pop_10yr_ago(geo, v)
+        if p10:
+            add("pop_g10", pct(p_now, p10), f"{y10}-{v} (2010s and 2020s estimate series)",
+                url + " | " + self.URL_2010S)
         geo.pop_now = p_now
         geo.pep_by_year = {y: num(r.get(f"POPESTIMATE{y}")) for y in range(2020, v + 1)}
 
@@ -727,12 +800,20 @@ def bls_metrics(geo, add, data, employment_rows):
             last = max(full)
             add("job_g5", pct(a[last], a[2019]), f"2019-{last} annual averages", bls_url(sid))
             add("job_cagr", cagr(a[last], a[2019], last - 2019), f"2019-{last} annual averages", bls_url(sid))
+            if last - 10 in a:
+                add("job_g10", pct(a[last], a[last - 10]), f"{last - 10}-{last} annual averages", bls_url(sid))
             ts_add(geo, "Nonfarm jobs (thousands), annual average", sorted(a.items()), "BLS CES")
             geo.ces_annual = a
             for yy in sorted(full):
                 employment_rows.append({"market": geo.label, "year": yy, "jobs_index": round(a[yy] / a[2019] * 100, 1)})
     elif geo.level == "cbsa":
         log(f"{geo.name}: no BLS metro jobs series found (tried {', '.join(ces_ids(geo))})")
+
+    if geo.level == "us" and data.get("CUUR0000SA0"):
+        (y, mo, v), prior = latest_month(data["CUUR0000SA0"])
+        if prior:
+            pm = latest_month.prior_mo
+            add("cpi_g1", pct(v, prior), f"{MONTHS[pm - 1]} {y - 1} to {MONTHS[mo - 1]} {y}", bls_url("CUUR0000SA0"))
 
     lid = next((s for s in laus_ids(geo) if s in data), None)
     cap = bls_metrics.cap.get("laus") if geo.level == "us" else None
@@ -765,6 +846,12 @@ HEALTH_SETS = [("NAICS 62 health care and social assistance", ["62"]),
                ("NAICS 621-622 ambulatory care and hospitals", ["621", "622"])]
 
 
+SUPERSECTORS = {"1011": "natural resources and mining", "1012": "construction", "1013": "manufacturing",
+                "1021": "trade, transportation and utilities", "1022": "information", "1023": "financial activities",
+                "1024": "professional and business services", "1025": "education and health services",
+                "1026": "leisure and hospitality", "1027": "other services"}
+
+
 def qcew_area(geo):
     if geo.level == "us":
         return "US000"
@@ -782,13 +869,15 @@ def qcew_year(area, year):
 
 
 def qcew_sums(rows):
-    s = {"total": None, "private": None, "pay": None, "estabs": None, "ind": {}, "hidden": set()}
+    s = {"total": None, "private": None, "pay": None, "estabs": None, "federal": None, "ind": {}, "hidden": set()}
     for r in rows:
         own, ind = r.get("own_code"), r.get("industry_code")
         e = num(r.get("annual_avg_emplvl"))
         if own == "0" and ind == "10":
             s["total"] = e
             s["pay"] = num(r.get("avg_annual_pay"))
+        if own == "1" and ind == "10":
+            s["federal"] = e
         if own == "5":
             if ind == "10":
                 s["private"] = e
@@ -876,6 +965,40 @@ def qcew_metrics(geo, add):
             add(metric, pct(n_now, n_base), f"2019-{latest} annual, {label}" + (f"; {note}" if note else ""), urls)
         if metric == "office_jobs_g5" and now["private"] and n_now:
             add("office_jobs_share", n_now / now["private"] * 100, f"{latest} annual, {label}", url_now)
+    # 1- and 10-year change for the office-using and healthcare groups (same suppression rules)
+    for yrs, suffix in ((1, "g1"), (10, "g10")):
+        rows_o, url_o = qcew_year(area, latest - yrs)
+        if not rows_o:
+            continue
+        other = qcew_sums(rows_o)
+        if other["private"] is None:
+            continue
+        for metric, sets in (("office_jobs", OFFICE_SETS), ("health_jobs", HEALTH_SETS)):
+            label, n_now, n_o, note = qcew_group(now, other, sets)
+            if n_now and n_o:
+                add(f"{metric}_{suffix}", pct(n_now, n_o), f"{latest - yrs}-{latest} annual, {label}" + (f"; {note}" if note else ""),
+                    url_now + " | " + url_o)
+        if geo.level == "county" and suffix == "g10" and other["total"]:
+            add("job_g10", pct(now["total"], other["total"]), f"{latest - 10}-{latest} annual (QCEW)", url_now + " | " + url_o)
+
+    # risk: federal government jobs and the most concentrated industry (location quotient vs the US)
+    us_rows, us_url = qcew_year("US000", latest)
+    us = qcew_sums(us_rows) if us_rows else None
+    if now["federal"] is not None and now["total"]:
+        add("fed_jobs_share", now["federal"] / now["total"] * 100, f"{latest} annual, federal government jobs / all jobs", url_now)
+    if us and geo.level != "us" and now["private"] and us["private"]:
+        best = None
+        for code, name in SUPERSECTORS.items():
+            e, E = now["ind"].get(code), us["ind"].get(code)
+            if code in now["hidden"] or not e or not E:
+                continue
+            lq = (e / now["private"]) / (E / us["private"])
+            if best is None or lq > best[0]:
+                best = (lq, name, e / now["private"] * 100)
+        if best:
+            add("top_lq", best[0], f"{latest} annual: {best[1]} ({best[2]:.0f}% of private jobs)", url_now + " | " + us_url)
+        if now["federal"] is not None and now["total"] and us["federal"] and us["total"]:
+            add("fed_lq", (now["federal"] / now["total"]) / (us["federal"] / us["total"]), f"{latest} annual", url_now + " | " + us_url)
     if base and geo.level == "county":
         add("job_g5", pct(now["total"], base["total"]), f"2019-{latest} annual (QCEW)", urls)
         prev, _ = qcew_year(area, latest - 1)
@@ -895,7 +1018,7 @@ class Permits:
             if not body:
                 continue
             units = self.parse(body.decode("latin-1"))
-            total = sum(units.values())
+            total = sum(v for k, v in units.items() if not k.startswith("mf:"))
             if not 500_000 <= total <= 3_000_000:
                 log(f"Permits {y}: US total {total:,.0f} looks wrong; check the file layout ({url})")
                 continue
@@ -917,17 +1040,19 @@ class Permits:
             st, co = row[1].strip().zfill(2), row[2].strip().zfill(3)
             vals = [num(row[i]) or 0 for i in (7, 10, 13, 16)]  # units in 1, 2, 3-4 and 5+ unit buildings
             units[st + co] = units.get(st + co, 0) + sum(vals)
+            units["mf:" + st + co] = units.get("mf:" + st + co, 0) + vals[3]
         return units
 
-    def units(self, geo, year):
+    def units(self, geo, year, mf=False):
         d = self.by_year.get(year)
         if d is None:
             return None
+        p = "mf:" if mf else ""
         if geo.level == "us":
-            return sum(d.values())
+            return sum(v for k, v in d.items() if k.startswith("mf:") == mf)
         if geo.level == "county":
-            return d.get(geo.code, 0)
-        return sum(d.get(c, 0) for c in geo.counties)
+            return d.get(p + geo.code, 0)
+        return sum(d.get(p + c, 0) for c in geo.counties)
 
     def metrics(self, geo, add, acs):
         if not self.by_year:
@@ -941,6 +1066,14 @@ class Permits:
         urls = " | ".join(self.urls[y] for y in yrs)
         if geo.pop_now and tot:
             add("permits_per1k", sum(tot) / len(tot) / geo.pop_now * 1000, f"{yrs[0]}-{yrs[-1]} average", urls)
+        now_u = self.units(geo, last)
+        add("permits_units", now_u, f"{last}", self.urls[last])
+        if last - 1 in self.by_year:
+            add("permits_g1", pct(now_u, self.units(geo, last - 1)), f"{last - 1}-{last}", self.urls[last])
+        if last - 5 in self.by_year:
+            add("permits_g5", pct(now_u, self.units(geo, last - 5)), f"{last - 5}-{last}", self.urls[last] + " | " + self.urls[last - 5])
+        if now_u:
+            add("permits_mf_share", self.units(geo, last, mf=True) / now_u * 100, f"{last}, units in buildings with 5+ units", self.urls[last])
         hh_added = getattr(geo, "hh_added", None)
         if acs.latest and hh_added and hh_added > 0:
             span = [y for y in range(acs.base + 1, acs.latest + 1) if y in self.by_year]
@@ -971,7 +1104,7 @@ def back(pts, months):
     last = dt.date.fromisoformat(pts[-1][0])
     target = (last.year * 12 + last.month - 1) - months
     ty, tm = divmod(target, 12)
-    want = dt.date(ty, tm + 1, 1)
+    want = dt.date(ty, tm + 1, min(last.day, 28))  # same day of the month (matters for daily and weekly series)
     best = min(pts, key=lambda p: abs((dt.date.fromisoformat(p[0]) - want).days))
     if abs((dt.date.fromisoformat(best[0]) - want).days) > 45:
         return None, None
@@ -989,6 +1122,7 @@ def fred_metrics(geo, add):
         "inv": "ACTLISCOUUS" if us else f"ACTLISCOU{c}",
         "gdp": "GDPCA" if us else (f"QGMP{c}" if geo.level == "cbsa" else f"REALGDPALL{c}"),
         "rpp": None if us else (f"RPPSERVERENT{c}" if geo.level == "cbsa" else None),
+        "rpp_all": f"RPPALL{c}" if geo.level == "cbsa" else None,
     }
     missing = []
     pts, url = fred_obs(ids["hpi"])
@@ -999,6 +1133,9 @@ def fred_metrics(geo, add):
         a5, d5 = back(pts, 60)
         add("hpi_g1", pct(pts[-1][1], a1), f"{pts[-1][0][:7]}, 1 year", url)
         add("hpi_cagr5", cagr(pts[-1][1], a5, 5), f"{d5[:7] if d5 else ''} to {pts[-1][0][:7]}", url)
+        a10, d10 = back(pts, 120)
+        if a10:
+            add("hpi_g10", pct(pts[-1][1], a10), f"{d10[:7]} to {pts[-1][0][:7]}", url)
         ts_add(geo, "House price index (FHFA)", pts, "FHFA via FRED")
     else:
         missing.append(ids["hpi"])
@@ -1029,6 +1166,12 @@ def fred_metrics(geo, add):
             add("rpp_housing", pts[-1][1], pts[-1][0][:4], url)
         else:
             missing.append(ids["rpp"])
+    if ids["rpp_all"]:
+        pts, url = fred_obs(ids["rpp_all"])
+        if pts:
+            add("rpp_all", pts[-1][1], pts[-1][0][:4], url)
+        else:
+            missing.append(ids["rpp_all"])
     if us:
         for sid, lvl, chg in (("MORTGAGE30US", "mortgage30", "mortgage30_chg"), ("DGS10", "treasury10", None)):
             pts, url = fred_obs(sid, f"{THIS_YEAR - 2}-01-01")
@@ -1157,7 +1300,7 @@ def bea_table(geo, table, line):
     """{year: value} for one BEA regional table line (CAINC1 and CAGDP9 cover counties and metros), and the URL.
     For a metro it asks for the metro first; if BEA refuses, it adds up the metro's counties."""
     fips = "00000" if geo.level == "us" else geo.code
-    years = ",".join(str(y) for y in range(THIS_YEAR - 7, THIS_YEAR))
+    years = ",".join(str(y) for y in range(THIS_YEAR - 12, THIS_YEAR))
     errors = []
     for yrs in (years, "LAST5"):
         vals, url, err = bea_values(table, line, fips, yrs)
@@ -1195,6 +1338,11 @@ def bea_metrics(geo, add):
         add("pcpi", pcpi[last], f"{last}{tag}", url)
         if last - 5 in pcpi:
             add("pcpi_g5", pct(pcpi[last], pcpi[last - 5]), f"{last - 5}-{last}{tag}", url)
+        if last - 10 in pcpi:
+            add("pcpi_g10", pct(pcpi[last], pcpi[last - 10]), f"{last - 10}-{last}{tag}", url)
+        c = getattr(bea_metrics, "cpi", {})
+        if last - 5 in pcpi and c.get(last) and c.get(last - 5):
+            add("pcpi_g5_real", pct(pcpi[last] / c[last], pcpi[last - 5] / c[last - 5]), f"{last - 5}-{last}, adjusted with CPI-U{tag}", url)
         ts_add(geo, "Per-capita personal income", sorted(pcpi.items()), "BEA")
     if geo.level != "us":
         gdp, url, note = bea_table(geo, "CAGDP9", "1")
@@ -1257,7 +1405,7 @@ def run_checks(geos, records):
                     chk(g.label, f"Range: {r['label']}", False, f"{r['value']} is outside the usual {lo} to {hi}; check the source link")
         # completeness and same-period comparisons with the US
         if g.level != "us":
-            us_only = {"mortgage30", "mortgage30_chg", "treasury10"}
+            us_only = {"mortgage30", "mortgage30_chg", "treasury10", "cpi_g1"}
             missing = [us_m[k]["label"] for k in us_m if k not in us_only and (k not in m or m[k]["value"] is None)]
             chk(g.label, "Completeness versus the US row", not missing, "missing: " + "; ".join(missing) if missing else "all metrics present")
             for k, r in m.items():
@@ -1317,7 +1465,7 @@ def run(locations):
     ids = ["CUUR0000SA0"]
     for g in geos:
         ids += ces_ids(g) + laus_ids(g)
-    bls = bls_series(sorted(set(ids)), 2019, THIS_YEAR)
+    bls = bls_series(sorted(set(ids)), 2014, THIS_YEAR)
     cpi = annual(bls.get("CUUR0000SA0", []))
     # the US benchmark uses the same month as the locations (metro data comes out a month after national)
     bls_metrics.cap = {}
@@ -1332,6 +1480,7 @@ def run(locations):
         if lasts:
             bls_metrics.cap[kind] = min(lasts)
     qcew_metrics.cpi = cpi
+    bea_metrics.cpi = cpi
     yrs = [y for y in (qcew_detail_year(g) for g in geos) if y]
     qcew_metrics.detail_year = min(yrs) if yrs else None
     if qcew_metrics.detail_year:

@@ -40,6 +40,14 @@
         </div>
       </div>
       <div class="related" id="related"></div>
+      <p class="stamp" id="stamp"></p>
+
+      <p class="alert" id="alert" role="status" hidden></p>
+      <section class="takeaways" id="takeaways" hidden>
+        <h2 id="tk-title">Takeaways</h2>
+        <ul id="tk-list"></ul>
+        <p class="muted small">Written automatically from the figures below by fixed rules; nothing is added that isn't in the data.</p>
+      </section>
 
       <div class="lensbar">
         <span class="muted small">Looking at it for</span>
@@ -51,7 +59,7 @@
       <nav class="secnav" id="secnav" aria-label="Sections"></nav>
       <div id="sections"></div>
 
-      <p class="muted small rank-note">Rank compares each figure with every other metro (or micro area, or county) in the US: 1st is the highest value, whether high is good or bad. "As of" is the period the figure covers. Hover any number for its full period and source.</p>
+      <p class="muted small rank-note">Colored values are better (blue) or weaker (orange) than the US for a landlord's demand case, with the arrow showing above or below the US; prices, rents and sizes aren't colored because higher isn't simply better. Rank compares each figure with every other metro (or micro area, or county) in the US: 1st is the highest value, whether high is good or bad. "As of" is the period the figure covers. Hover any number for its full period and source.</p>
       <details class="panel notes">
         <summary>Data notes for these locations</summary>
         <ul id="notes"></ul>
@@ -60,9 +68,28 @@
 
     <section class="panel" id="blind">
       <h2>What this can't tell you</h2>
-      <p class="muted">These numbers show whether the demand is there, not whether a deal works. Not covered:</p>
+      <p class="muted">These numbers show whether the demand is there, not whether a deal works. Here is what's missing and where to get it:</p>
       <ul id="blindlist"></ul>
     </section>
+    <details class="panel" id="about">
+      <summary>About this tool and how to read it</summary>
+      <h3>What it is</h3>
+      <p>A free first look at any US market for commercial real estate: is demand growing, what do housing and living cost, and what are the risks. Type a town, county or metro; a town shows the county and metro it sits in, side by side with the US. Use "+ Compare" or "+ Add a location to compare" to add more places as columns.</p>
+      <h3>How to read it</h3>
+      <ul>
+        <li><strong>Takeaways</strong> are written by fixed rules from the numbers on the page. They never add facts that aren't in the data, and they say when something is missing.</li>
+        <li><strong>Property-type views</strong> (Office, Medical office, Retail, Industrial, Multifamily) reorder the page to lead with what matters for that kind of asset.</li>
+        <li><strong>Blue ▲ / orange ▼</strong>: blue is better than the US for a landlord's demand case (faster growth, lower unemployment), orange is weaker. The arrow shows above or below the US. Prices, rents and sizes aren't colored.</li>
+        <li><strong>Rank</strong> compares the figure with every other metro, micro area or county in the US; 1st is the highest value.</li>
+        <li><strong>As of</strong> is the period a figure covers. Government data lags: annual Census and QCEW figures are usually 9 to 18 months old, monthly jobs and rents 1 to 3 months.</li>
+        <li><strong>"—"</strong> means the source doesn't publish that figure for this place (often small counties, or data suppressed for privacy). <strong>"Source failed"</strong> means the source didn't respond at the last refresh.</li>
+        <li><strong>Show sources</strong> adds a link to the exact source for every row; Download CSV exports everything on the page with periods and source links.</li>
+      </ul>
+      <h3>Sources and freshness</h3>
+      <p>Census (population estimates, American Community Survey, building permits), BLS (monthly jobs, unemployment, QCEW industry jobs and wages, CPI), BEA (income, GDP, regional price parities), FRED (FHFA house prices, Realtor.com listings, Freddie Mac mortgage rates, 10-year Treasury), HUD Fair Market Rents, the GSA federal lease inventory, Zillow Research, Redfin Data Center and Apartment List. All are free public releases. The data refreshes automatically every Monday; each figure keeps the period of its latest release.</p>
+      <h3>Limits</h3>
+      <p>This shows whether demand is there, not whether a deal works. It has no commercial vacancy, asking rents, cap rates or comps; the list below says where to get them. Metro figures follow official metro boundaries, which can include rural counties. Treat every figure as a starting point and confirm anything that drives a decision at its source.</p>
+    </details>
   </main>
 
   <footer>

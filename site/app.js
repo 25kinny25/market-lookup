@@ -81,6 +81,86 @@
     return { d: Math.abs(d) < 0.5 ? 0 : d, text: Math.abs(d) < 0.5 ? "same" : (d > 0 ? "+" : "") + Math.round(d) + "%" };
   }
 
+  // better or worse than the US for a landlord's demand case; 0 when it depends (prices, rents, sizes)
+  function judge(k, v, u) {
+    const b = (meta.metrics[k] || {}).better || 0;
+    const d = vsUS(k, v, u);
+    if (!b || !d || !d.d) return "";
+    return d.d * b > 0 ? "good" : "bad";
+  }
+  // why a cell is empty: the source failed for this place, the source was down for the whole build, or it isn't published
+  function missing(k, doc) {
+    const step = (meta.metrics[k] || {}).step || "";
+    const f = doc.failed || {};
+    const hit = Object.keys(f).find((s) => step && s.includes(step));
+    if (hit) return { cls: "fail", text: "Source failed", title: `${step} failed for this place in the last refresh: ${f[hit]}` };
+    if (step && (meta.down || []).includes(step)) return { cls: "fail", text: "Source down", title: `${step} returned no data in the last refresh. It will retry at the next weekly refresh.` };
+    return { cls: "", text: "—", title: "Not published for this geography (or suppressed for privacy)" };
+  }
+
+  // ---------- takeaways: plain sentences built only from the numbers on the page
+  function takeaways(d) {
+    const g = (k) => (d.metrics[k] && d.metrics[k].value != null ? d.metrics[k].value : null);
+    const u = (k) => (us && us.metrics[k] && us.metrics[k].value != null ? us.metrics[k].value : null);
+    const p1 = (x) => (x > 0 ? "+" : "") + (Math.abs(x) < 0.05 ? 0 : x).toFixed(1) + "%";
+    const pace = (a, b, tol) => (b == null ? "" : Math.abs(a - b) < tol ? "in line with the US" : a > b ? "faster than the US" : "slower than the US");
+    const vs = (a, b, tol = 0.5) => (b == null ? "" : ` vs ${p1(b)} nationally (${pace(a, b, tol)})`);
+    const name = short(d), out = [], gaps = [];
+    // demand: people
+    if (g("pop_g5") != null) {
+      let t = `Population changed ${p1(g("pop_g5"))} over 5 years${vs(g("pop_g5"), u("pop_g5"))}`;
+      if (g("pop_g10") != null) t += `, and ${p1(g("pop_g10"))} over 10 years`;
+      if (g("net_mig_per1k") != null) t += `; net domestic migration ${g("net_mig_per1k") >= 0 ? "added" : "took away"} about ${Math.abs(g("net_mig_per1k")).toFixed(1)} residents per 1,000 a year`;
+      out.push(t + ".");
+    } else gaps.push("population growth");
+    // demand: jobs
+    if (g("job_g1") != null || g("office_jobs_g5") != null) {
+      const parts = [];
+      if (g("job_g1") != null) parts.push(`Total jobs changed ${p1(g("job_g1"))} in the last 12 months${vs(g("job_g1"), u("job_g1"), 0.3)}`);
+      if (g("office_jobs_g5") != null) parts.push(`office-using jobs (finance, professional services, information) ${p1(g("office_jobs_g5"))} since 2019${vs(g("office_jobs_g5"), u("office_jobs_g5"))}`);
+      else gaps.push("office-using jobs");
+      out.push(parts.join("; ") + ".");
+    } else gaps.push("job growth");
+    // income
+    if (g("inc_g5_real") != null || g("pcpi_g5_real") != null) {
+      const k = g("inc_g5_real") != null ? "inc_g5_real" : "pcpi_g5_real";
+      const what = k === "inc_g5_real" ? "Median household income" : "Per-capita income";
+      out.push(`${what} grew ${p1(g(k))} after inflation over about 5 years${vs(g(k), u(k))}.`);
+    } else gaps.push("income growth");
+    // pricing
+    const rk = g("zori_g1") != null ? ["zori_g1", "Asking rents (Zillow)", "in the last 12 months"] : g("fmr_g1") != null ? ["fmr_g1", "HUD Fair Market Rents", "this year"] : null;
+    if (rk) {
+      let t = `${rk[1]} moved ${p1(g(rk[0]))} ${rk[2]}${vs(g(rk[0]), u(rk[0]))}`;
+      if (g("permits_g5") != null) t += `, while housing permits are ${p1(g("permits_g5"))} vs 5 years earlier`;
+      out.push(t + ".");
+    } else gaps.push("rent trends");
+    // risk
+    const risk = [];
+    if (g("unemp") != null) risk.push(`unemployment is ${g("unemp").toFixed(1)}%` + (u("unemp") != null ? ` (US ${u("unemp").toFixed(1)}%)` : ""));
+    else gaps.push("unemployment");
+    if (g("top_lq") != null && g("top_lq") >= 1.5) {
+      const ind = ((d.metrics.top_lq.period || "").match(/: (.+?) \(/) || [])[1] || "one industry";
+      risk.push(`jobs lean heavily on ${ind.toLowerCase()} (${g("top_lq").toFixed(1)}x the US share)`);
+    }
+    if (g("fed_jobs_share") != null && u("fed_jobs_share") != null && g("fed_jobs_share") >= 2 * u("fed_jobs_share"))
+      risk.push(`federal government jobs are ${g("fed_jobs_share").toFixed(1)}% of all jobs, ${(g("fed_jobs_share") / u("fed_jobs_share")).toFixed(1)}x the US share`);
+    if (risk.length) out.push("Risk: " + risk.join("; ") + ".");
+    if (gaps.length) out.push(`Not available for ${name}: ${gaps.join(", ")}.`);
+    return out.slice(0, 5);
+  }
+  function renderTakeaways() {
+    const d = columns[0];
+    const box = $("#takeaways");
+    if (d.level === "us") { box.hidden = true; return; }
+    box.hidden = false;
+    $("#tk-title").textContent = "Takeaways for " + short(d);
+    $("#tk-list").replaceChildren(...takeaways(d).map((t) => el("li", { text: t })));
+    const down = new Set(meta.down || []);
+    for (const c of columns) for (const s of Object.keys(c.failed || {})) down.add(s);
+    $("#alert").hidden = !down.size;
+    $("#alert").textContent = down.size ? `Some sources didn't load in the last refresh: ${[...down].join(", ")}. Their cells say "Source failed" or "Source down" instead of a number; the next weekly refresh retries them.` : "";
+  }
+
   // ---------- tooltip
   function showTip(text, x, y) { tip.textContent = text; tip.hidden = false; tip.style.left = x + 12 + "px"; tip.style.top = y + 12 + "px"; }
   const hideTip = () => (tip.hidden = true);
@@ -98,7 +178,7 @@
       if (text.length < 2) { list.hidden = true; return; }
       const hits = await runSearch(text);
       list.replaceChildren(...hits.map((h, i) => {
-        const tag = h.type === "place" ? "Town" : h.type === "county" ? "County" : "Metro";
+        const tag = { place: "Town", county: "County", micro: "Micro area", metro: "Metro" }[h.type] || "Area";
         const li = el("li", { role: "option", "data-i": i },
           el("span", { class: "tag", text: tag }), el("span", { class: "nm", text: h.type === "place" ? placeName(h.name) : h.name }));
         if (columns.length) {
@@ -192,12 +272,12 @@
   const KEY = [
     { k: "pop_k", sub: "pop_g5", subl: "over 5 years", series: "Population", label: "Population" },
     { k: "jobs_k", sub: "job_g1", subl: "jobs, last 12 months", series: "Nonfarm jobs", label: "Nonfarm jobs" },
+    { k: "office_jobs_g5", sub: "office_jobs_g1", subl: "last year", label: "Office-using job growth since 2019", noUSsub: true },
     { k: "unemp", sub: "unemp_chg", subl: "vs a year earlier", series: "Unemployment rate", label: "Unemployment rate" },
     { k: "med_hhi", sub: "inc_g5_real", subl: "real, about 5 years", label: "Median household income" },
-    { k: "zori", sub: "zori_g1", subl: "last 12 months", series: "zori", label: "Typical asking rent (Zillow)", alt: { k: "median_rent", sub: "rent_g5_real", subl: "real, about 5 years", label: "Median gross rent (Census)" } },
+    { k: "zori", sub: "zori_g1", subl: "last 12 months", series: "zori", label: "Typical asking rent (Zillow)", alt: { k: "fmr_2br", sub: "fmr_g1", subl: "last year", series: "HUD Fair Market Rent", label: "HUD Fair Market Rent, 2-bed" } },
     { k: "zhvi", sub: "zhvi_g1", subl: "last 12 months", series: "zhvi", label: "Typical home value (Zillow)", alt: { k: "home_value", label: "Median home value (Census)" } },
-    { k: "fmr_2br", sub: "fmr_g1", subl: "last year", series: "HUD Fair Market Rent", label: "HUD Fair Market Rent, 2-bed" },
-    { k: "fed_lease_ksf", sub: "fed_lease_exp24_share", subl: "expires within 24 months", label: "Federally leased space", subPlain: true },
+    { k: "permits_units", sub: "permits_g5", subl: "vs 5 years earlier", label: "Housing units permitted (last full year)" },
   ];
   function seriesFor(doc, name) {
     if (!name || !doc.series) return null;
@@ -269,7 +349,7 @@
         card.append(el("span", { class: "sub" }, el("span", { class: cls, text: txt }), " " + spec.subl));
       }
       const uv = us && us.metrics[spec.k];
-      if (uv && uv.value != null && d.level !== "us" && !["fed_lease_ksf", "pop_k", "jobs_k"].includes(spec.k)) {
+      if (uv && uv.value != null && d.level !== "us" && !["fed_lease_ksf", "pop_k", "jobs_k", "permits_units"].includes(spec.k)) {
         card.append(el("span", { class: "cmp", text: "US: " + fmt(spec.k, uv.value) }));
       } else if (spec.sub && us && us.metrics[spec.sub] && d.level !== "us") {
         card.append(el("span", { class: "cmp", text: "US: " + fmt(spec.sub, us.metrics[spec.sub].value, { signed: !spec.subPlain }) + " " + spec.subl }));
@@ -294,7 +374,8 @@
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a[1] - b[1];
     });
     sections.forEach(([[section, keys], si]) => {
-      const present = keys.filter((k) => cols.some((c) => c.metrics[k] && c.metrics[k].value != null));
+      const present = keys.filter((k) => cols.some((c) => c.metrics[k] && c.metrics[k].value != null)
+        || columns.some((c) => missing(k, c).cls === "fail"));
       if (!present.length) return;
       const id = "s" + si;
       nav.push(el("a", { href: "#" + id, text: section.replace("Market data from ", "") }));
@@ -309,15 +390,19 @@
         for (const c of cols) {
           const v = c.metrics[k];
           const has = v && v.value != null;
-          const td = el("td", { class: "num" + (c === us ? " us" : "") + (has ? "" : " blank"), text: has ? fmt(k, v.value) : "—" });
-          if (has) td.title = `${v.period} · ${v.source}`;
+          const miss = has ? null : missing(k, c);
+          const j = has && c !== us && us ? judge(k, v.value, (us.metrics[k] || {}).value) : "";
+          const dir = j ? (vsUS(k, v.value, us.metrics[k].value).d > 0 ? " hi" : " lo") : "";
+          const td = el("td", { class: "num" + (c === us ? " us" : "") + (has ? "" : " blank " + miss.cls) + (j ? " " + j + dir : ""), text: has ? fmt(k, v.value) : miss.text });
+          td.title = has ? `${v.period} · ${v.source}` + (j ? (j === "good" ? " · better than the US" : " · weaker than the US") : "") : miss.title;
           if (has && v.rank && c !== us) td.append(el("span", { class: "rk", text: `${ordinal(v.rank)} of ${v.of.toLocaleString("en-US")}` }));
           tr.append(td);
         }
         if (single) {
           const a = columns[0].metrics[k], u = us && us.metrics[k];
           const d = a && u ? vsUS(k, a.value, u.value) : null;
-          tr.append(el("td", { class: "num vs " + (d ? (d.d > 0 ? "up" : d.d < 0 ? "down" : "") : "muted"), text: d ? d.text : "" }));
+          const j = a && u ? judge(k, a.value, u.value) : "";
+          tr.append(el("td", { class: "num vs " + (d ? (d.d > 0 ? "up" : d.d < 0 ? "down" : "") : "muted") + (j ? " " + j : ""), text: d ? d.text : "" }));
         }
         const first = cols.map((c) => c.metrics[k]).find((v) => v && v.value != null);
         tr.append(el("td", { class: "asof", title: first ? first.period : "", text: first ? asOf(first.period) : "" }));
@@ -356,7 +441,9 @@
     document.title = columns.length ? short(columns[0]) + " · Market lookup" : "Market lookup";
     if (!columns.length) return;
     renderHead();
+    $("#stamp").textContent = `Data refreshed ${meta.built} UTC. Each figure shows the period it covers under "As of".`;
     renderLens();
+    renderTakeaways();
     renderCards();
     $("#print-head").textContent = `Market lookup · ${columns.map((c) => c.name).join(" · ")} vs US${lens !== "Overview" ? " · " + lens + " view" : ""} · data refreshed ${meta.built} · ${location.href}`;
     renderSections();
@@ -398,7 +485,9 @@
     const built = `Data last refreshed ${meta.built}.`;
     $("#built").textContent = built;
     $("#built-home").textContent = built;
-    $("#blindlist").replaceChildren(...meta.blind_spots.map((b) => el("li", { text: b })));
+    DataAPI.preload && DataAPI.preload();
+    $("#blindlist").replaceChildren(...meta.blind_spots.map((b) => typeof b === "string" ? el("li", { text: b })
+      : el("li", {}, el("strong", { text: b.item }), el("span", { class: "where", text: "Where to get it: " + b.where }))));
     for (const ex of ["Annapolis, MD", "Towson, MD", "Raleigh, NC", "Charleston, SC", "Trenton, NJ"]) {
       const b = el("button", { type: "button", text: ex });
       b.addEventListener("click", async () => {
