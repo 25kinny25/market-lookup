@@ -282,16 +282,16 @@ class BulkACS(M.ACS):
         return self.store[key]
 
     def same_area(self, geo, base):
-        """The base-year metro covers today's counties if its population matches theirs (within 4%)."""
-        counties = getattr(geo, "counties", [])
+        """The base-year metro covers today's counties if its population matches their July population estimate
+        for that year (ACS is controlled to those estimates, so a real match is within about 1%)."""
         p0 = self.clean(base.get("B01003_001E"))
-        if not counties or not p0:
+        pop = getattr(self, "pop", None)
+        if not p0 or not pop or not getattr(geo, "counties", None):
             return True
-        data, _ = self.load(self.base, "acs5", "county")
-        pops = [self.clean((data.get(c) or {}).get("B01003_001E")) for c in counties]
-        if any(p is None for p in pops) or not sum(pops):
+        p_now, _ = pop.pop_10yr_ago(geo, self.base + 10)  # today's counties, in the base year
+        if not p_now:
             return True
-        return abs(sum(pops) / p0 - 1) <= 0.04
+        return abs(p_now / p0 - 1) <= 0.02
 
     def get(self, geo, year):
         for survey in ("acs1", "acs5"):
@@ -597,6 +597,7 @@ def main():
     M.bea_values = bulk_bea_values
 
     acs = BulkACS()
+    acs.pop = pop
 
     print("Pulling BLS series...", flush=True)
     ids = ["CUUR0000SA0"]
@@ -644,6 +645,15 @@ def main():
         keys.extend(k for k in X.SECTION_ADDS.get(sec, []) if k not in keys)
     BETTER.update(X.BETTER)
     more = X.loaders(sorted({s for g in geos for s in g.states}))
+    gone = X.unavailable(more)
+    if gone:
+        M.log(f"Left off this refresh because their source didn't load: {', '.join(gone)}")
+        for k in gone:
+            M.METRICS.pop(k, None)
+        for sec, keys in SECTIONS:
+            keys[:] = [k for k in keys if k not in gone]
+        for lens in LENSES.values():
+            lens["key"] = [k for k in lens["key"] if k not in gone]
 
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / "loc").mkdir(exist_ok=True)

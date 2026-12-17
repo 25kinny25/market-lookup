@@ -117,16 +117,21 @@ class BDS:
 
     def __init__(self):
         self.year, self.data, self.url = None, {}, {}
+        self.pred = "time"
         for y in range(M.THIS_YEAR - 1, M.THIS_YEAR - 5, -1):
-            rows, u = _census("timeseries/bds", [("get", self.VARS)] + FOR["us"] + [("time", y), ("NAICS", "00")])
-            if rows:
-                self.year = y
+            for pred in ("time", "YEAR"):
+                rows, u = _census("timeseries/bds", [("get", self.VARS)] + FOR["us"] + [(pred, y), ("NAICS", "00")])
+                if rows:
+                    self.year, self.pred = y, pred
+                    break
+                M.log(f"BDS: {y} not available with {pred}= ({M.redact(u)})")
+            if self.year:
                 break
         if not self.year:
             M.log("BDS: no recent year answered; skipped")
             return
         for level in ("county", "cbsa", "us"):
-            rows, u = _census("timeseries/bds", [("get", self.VARS)] + FOR[level] + [("time", self.year), ("NAICS", "00")])
+            rows, u = _census("timeseries/bds", [("get", self.VARS)] + FOR[level] + [(self.pred, self.year), ("NAICS", "00")])
             self.url[level] = u
             self.data[level] = {_code(r, level): r for r in rows or []}
         M.log(f"BDS {self.year}: {len(self.data.get('cbsa', {}))} metro/micro areas, {len(self.data.get('county', {}))} counties")
@@ -177,13 +182,25 @@ class CBP:
                 return True
         return False
 
+    def _get(self, year, g):
+        if g.level == "cbsa" and getattr(g, "counties", None):  # CBP files each year's metro on that year's boundary
+            rows = [self.data.get((year, "county"), {}).get(c) for c in g.counties]
+            if not rows or any(r is None for r in rows):
+                return None
+            out = {}
+            for code in self.OFFICE + self.MED:
+                vals = [r.get(code) for r in rows]
+                out[code] = None if any(v is None for v in vals) else sum(vals)
+            return out
+        return self.data.get((year, g.level), {}).get(g.code)
+
     def metrics(self, g, add, pop_k):
-        now = self.data.get((self.year, g.level), {}).get(g.code)
-        old = self.data.get((self.year - 5, g.level), {}).get(g.code)
+        now, old = self._get(self.year, g), self._get(self.year - 5, g)
         if not now:
             return
-        u = self.url.get((self.year, g.level), "")
-        per = f"{self.year} (March)"
+        lvl = "county" if g.level == "cbsa" else g.level
+        u = self.url.get((self.year, lvl), "")
+        per = f"{self.year} (March)" + (", summed from the metro's counties" if g.level == "cbsa" else "")
 
         def total(d, codes):
             vals = [d.get(c) for c in codes]
@@ -193,7 +210,7 @@ class CBP:
         if med is not None and pop_k:
             add("cbp_med_per10k", med / (pop_k * 1000) * 10000, per, u)
         if old:
-            pu = u + " | " + self.url.get((self.year - 5, g.level), "")
+            pu = u + " | " + self.url.get((self.year - 5, lvl), "")
             for key, codes in (("cbp_office_estabs_g5", self.OFFICE), ("cbp_med_estabs_g5", self.MED)):
                 a, b = total(now, codes), total(old, codes)
                 if a is not None and b:
@@ -201,6 +218,11 @@ class CBP:
 
 
 # ------------------------------------------------------------------ QWI
+ALL_STATES = ["01", "02", "04", "05", "06", "08", "09", "10", "11", "12", "13", "15", "16", "17", "18", "19", "20", "21", "22",
+              "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41",
+              "42", "44", "45", "46", "47", "48", "49", "50", "51", "53", "54", "55", "56"]
+
+
 class QWI:
     """Hires and employment by state for the latest 4 quarters every state has published; metro areas are
     returned by state part and summed."""
@@ -223,7 +245,7 @@ class QWI:
         self.period = f"{quarters[-1][0]} Q{quarters[-1][1]} to {quarters[0][0]} Q{quarters[0][1]}"
         n = 0
         jobs = [(lvl, geo, st) for st in states for lvl, geo in (("county", "county:*"), ("cbsa", METRO_FOR))]
-        jobs.append(("us", "state:*", None))  # the US is the sum of the states
+        jobs += [("us", f"state:{st}", None) for st in ALL_STATES]  # the US is the sum of every state
         for level, geo, st in jobs:
             for y, q in quarters:
                 for group, inds in (("all", ("00",)), ("office", self.OFFICE)):
@@ -235,7 +257,10 @@ class QWI:
                     for r in rows or []:
                         code = (r["state"] + r["county"]) if level == "county" else \
                             r[METRO_FOR.split(":")[0]] if level == "cbsa" else "00000"
-                        d = self.data.setdefault((level, code, group), {"hires": 0.0, "emp": 0.0, "turn": [], "q": set()})
+                        d = self.data.setdefault((level, code, group), {"hires": 0.0, "emp": 0.0, "turn": [], "q": set(),
+                                                                        "states": set()})
+                        d["states"].add(r.get("state"))
+                        d["n_states"] = len(d["states"])
                         h, e = M.num(r.get("HirA")), M.num(r.get("Emp"))
                         if h is not None and e is not None:
                             d["hires"] += h
@@ -263,6 +288,8 @@ class QWI:
             d = self.data.get((level, g.code, group))
             if not d or len(d["q"]) < 4 or not d["emp"]:
                 continue
+            if level == "us" and d.get("n_states", 0) < len(ALL_STATES):
+                continue  # a state missing from the US total would bias it
             # hires summed over 4 quarters / average quarterly jobs
             add(key, d["hires"] / (d["emp"] / 4) * 100, self.period, self.url)
             if group == "all" and d["turn"]:
@@ -399,7 +426,15 @@ class NRI:
                 self.url = link if link.startswith("http") else "https://hazards.fema.gov" + ("" if link.startswith("/") else "/nri/") + link
         except RuntimeError:
             pass
-        body = M.cached(self.url, "nri_counties.zip", 60)
+        body = None
+        for url in dict.fromkeys([self.url, self.FALLBACK, self.FALLBACK.replace("//NRI_", "/NRI_")]):
+            try:
+                body = M.cached(url, "nri_counties.zip", 60)
+            except RuntimeError as e:
+                M.log(f"FEMA NRI: {e}")
+            if body:
+                self.url = url
+                break
         if not body:
             M.log("FEMA NRI: could not download the county table; skipped")
             return
@@ -441,6 +476,21 @@ def loaders(states):
             out[name] = make()
         except Exception as e:  # noqa: BLE001
             M.log(f"{name}: failed to load ({e})")
+    return out
+
+
+HAS_DATA = {"BDS": lambda o: bool(o.year), "CBP": lambda o: bool(o.year), "QWI": lambda o: bool(o.period),
+            "IRS": lambda o: bool(o.years), "USAspending": lambda o: bool(o.now), "FEMA": lambda o: bool(o.rows)}
+PREFIX = {"BDS": "bds_", "CBP": "cbp_", "QWI": "qwi_", "IRS": "irs_", "USAspending": "fed_contracts", "FEMA": "nri_"}
+
+
+def unavailable(loaded):
+    """Metrics whose source loaded nothing this run: left off the site rather than shown as failures everywhere."""
+    out = []
+    for name, prefix in PREFIX.items():
+        obj = loaded.get(name)
+        if obj is None or not HAS_DATA[name](obj):
+            out += [k for k in METRICS if k.startswith(prefix)]
     return out
 
 
