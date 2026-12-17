@@ -64,6 +64,11 @@ jobs:
             python pipeline/national.py
           fi
 
+      - name: Rebuild the user guide deck from the site's own metric list
+        if: always()
+        continue-on-error: true   # the guide is extra: never hold up publishing the data over it
+        run: python pipeline/guide_deck.py
+
       - name: Keep the build log
         if: always()
         uses: actions/upload-artifact@v4
