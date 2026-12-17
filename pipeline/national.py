@@ -269,7 +269,7 @@ def qcew_load_year(year):
     by_area = {}
     got = 0
     for code in QCEW_CODES:
-        url = f"https://data.bls.gov/cew/data/api/{year}/a/industry/{code}.csv"
+        url = f"https://data.bls.gov/cew/data/api/{year}/a/industry/{code.replace('-', '_')}.csv"  # 31-33 is 31_33 in file names
         body = M.cached(url, f"qcew_ind_{year}_{code}.csv", 90 if year >= M.THIS_YEAR - 2 else 3650)
         if not body:
             continue
@@ -329,11 +329,15 @@ def geofred_family(example_id, region_type, dates):
         try:
             payload = json.loads(body)
         except Exception:
-            continue
-        for r in _rows_with_codes(payload):  # {"meta": {..., "data": {date: [rows]}}}, parsed defensively
+            payload = None
+        got = 0
+        for r in _rows_with_codes(payload or {}):  # {"meta": {..., "data": {date: [rows]}}}, parsed defensively
             v = M.num(r.get("value"))
             if v is not None:
                 out.setdefault(str(r.get("code")).zfill(5), {})[d] = v
+                got += 1
+        if not got:
+            M.log(f"GeoFRED {example_id} {d}: HTTP {status}, no rows; group {g}; answer starts {(body or b'')[:300]!r}")
     M.log(f"GeoFRED {example_id.rstrip('0123456789QA')} {region_type}: {len(out)} areas")
     _fred_bulk[key] = out
     return out
@@ -395,7 +399,12 @@ def hud_year(year):
         return _hud[year]
     out = {"metro": {}, "county": {}, "year": None}
     for abbr in M.STATES:
-        d, _ = M.hud_get(f"statedata/{abbr}" + (f"?year={year}" if year else ""))
+        time.sleep(0.7)  # HUD answers 429 (too many requests) if asked for 50 states at once
+        try:
+            d, _ = M.hud_get(f"statedata/{abbr}" + (f"?year={year}" if year else ""))
+        except Exception as e:
+            M.log(f"HUD {abbr} {year or 'latest'}: {e}")
+            continue
         if not d:
             continue
         data = d.get("data", d)
@@ -412,7 +421,7 @@ def hud_year(year):
             f = str(r.get("fips_code", ""))[:5]
             if f:
                 out["county"][f] = r
-    M.log(f"HUD FY{out['year']}: {len(out['metro'])} metro areas, {len(out['county'])} counties")
+    M.log(f"HUD FY{int(out['year']) if out['year'] else '?'}: {len(out['metro'])} metro areas, {len(out['county'])} counties")
     _hud[year] = out
     return out
 

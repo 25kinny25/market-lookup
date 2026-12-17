@@ -571,27 +571,31 @@ class ACS:
     def metrics(self, geo, add, cpi):
         if not self.latest:
             return
-        now, s_now, u_now = self.get(geo, self.latest)
+        yr = self.latest
+        now, s_now, u_now = self.get(geo, yr)
+        if not now:  # under 65,000 people: no 1-year survey, and the newest 5-year survey may not be out yet
+            yr = self.latest - 1
+            now, s_now, u_now = self.get(geo, yr)
         base, s_base, u_base = self.get(geo, self.base)
         if not now:
             log(f"{geo.name}: no ACS data")
             return
-        lab = lambda s, y: f"{y} ACS {'1-year' if s == 'acs1' else '5-year'}"
+        lab = lambda s, y: f"{y} ACS 1-year" if s == "acs1" else f"{y - 4}-{y} ACS 5-year"
         hh = num(now["B11001_001E"])
-        add("households_k", hh / 1000 if hh else None, lab(s_now, self.latest), u_now)
+        add("households_k", hh / 1000 if hh else None, lab(s_now, yr), u_now)
         inc = num(now["B19013_001E"])
-        add("med_hhi", inc, lab(s_now, self.latest), u_now)
+        add("med_hhi", inc, lab(s_now, yr), u_now)
         tot = num(now["B01001_001E"])
         old = sum(num(now[f"B01001_{i:03d}E"]) or 0 for i in list(range(20, 26)) + list(range(44, 50)))
-        add("age65_share", old / tot * 100 if tot else None, lab(s_now, self.latest), u_now)
-        L = lab(s_now, self.latest)
+        add("age65_share", old / tot * 100 if tot else None, lab(s_now, yr), u_now)
+        L = lab(s_now, yr)
         f = lambda rec, v: num(rec.get(v))
         def ratio(rec, nums, den):
             d = f(rec, den)
             n = [f(rec, v) for v in nums]
             return sum(n) / d * 100 if d and None not in n else None
-        ba, ba_src, ba_url = self.education(geo, self.latest)
-        add("ba_share", ba, f"{self.latest} ACS ({ba_src})" if ba_src else L, ba_url or u_now)
+        ba, ba_src, ba_url = self.education(geo, yr)
+        add("ba_share", ba, f"{yr} ACS ({ba_src})" if ba_src else L, ba_url or u_now)
         add("median_age", f(now, "B01002_001E"), L, u_now)
         add("lfpr", ratio(now, ["B23025_002E"], "B23025_001E"), L, u_now)
         add("wfh_share", ratio(now, ["B08301_021E"], "B08301_001E"), L, u_now)
@@ -604,24 +608,24 @@ class ACS:
         add("home_value", value, L, u_now)
         if rent and inc:
             add("rent_to_income", rent * 12 / inc * 100, L, u_now)
-        geo.acs_pop = (self.latest, f(now, "B01003_001E"))
+        geo.acs_pop = (yr, f(now, "B01003_001E"))
         if base:
             if s_base != s_now:
-                log(f"{geo.name}: ACS {self.base} came from a different survey ({s_base}) than {self.latest} ({s_now}); growth is approximate")
+                log(f"{geo.name}: ACS {self.base} came from a different survey ({s_base}) than {yr} ({s_now}); growth is approximate")
             hh0 = num(base["B11001_001E"])
-            add("hh_g5", pct(hh, hh0), f"{self.base}-{self.latest} ACS", u_now + " | " + u_base)
+            add("hh_g5", pct(hh, hh0), f"{self.base}-{yr} ACS", u_now + " | " + u_base)
             geo.hh_added = (hh - hh0) if hh and hh0 else None
             inc0 = num(base["B19013_001E"])
-            c1, c0 = cpi.get(self.latest), cpi.get(self.base)
+            c1, c0 = cpi.get(yr), cpi.get(self.base)
             if inc and inc0 and c1 and c0:
-                add("inc_g5_real", pct(inc / c1, inc0 / c0), f"{self.base}-{self.latest}, adjusted with CPI-U", u_now + " | " + u_base)
+                add("inc_g5_real", pct(inc / c1, inc0 / c0), f"{self.base}-{yr}, adjusted with CPI-U", u_now + " | " + u_base)
             rent0 = num(base.get("B25064_001E"))
             if rent and rent0 and c1 and c0:
-                add("rent_g5_real", pct(rent / c1, rent0 / c0), f"{self.base}-{self.latest}, adjusted with CPI-U", u_now + " | " + u_base)
+                add("rent_g5_real", pct(rent / c1, rent0 / c0), f"{self.base}-{yr}, adjusted with CPI-U", u_now + " | " + u_base)
             ba0, ba0_src, ba0_url = self.education(geo, self.base, prefer=(ba_src or "").split(",")[0])
             if ba is not None and ba0 is not None:
                 note = "" if (ba_src or "").split(",")[0] == (ba0_src or "").split(",")[0] else f" ({ba0_src} vs {ba_src})"
-                add("ba_share_chg", ba - ba0, f"{self.base}-{self.latest} ACS{note}", (ba_url or "") + " | " + (ba0_url or ""))
+                add("ba_share_chg", ba - ba0, f"{self.base}-{yr} ACS{note}", (ba_url or "") + " | " + (ba0_url or ""))
 
 
 # --------------------------------------------------------------------------- BLS API (CES, LAUS, CPI)
