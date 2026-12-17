@@ -7,48 +7,63 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="top">
-    <h1>Market lookup</h1>
-    <p class="sub">Type any US town, county or metro. You get its county and metro side by side with the US, every number from free government data with its source and date.</p>
-    <div class="searchbox">
-      <input id="q" type="search" placeholder="e.g. Annapolis, MD" autocomplete="off" aria-label="Search for a location">
-      <ul id="suggest" role="listbox" hidden></ul>
+  <header class="bar">
+    <div class="bar-in">
+      <a class="brand" href="./" aria-label="Market lookup home">Market lookup</a>
+      <div class="searchbox">
+        <input id="q" type="search" placeholder="Search a town, county or metro, e.g. Annapolis, MD" autocomplete="off" aria-label="Search for a location">
+        <ul id="suggest" role="listbox" hidden></ul>
+      </div>
     </div>
-    <p class="hint">Pick a result to show it. Use <b>+ Compare</b> on a result to add it as another column.</p>
   </header>
 
   <main>
-    <section id="empty" class="panel">
-      <p>Start by searching for a location above.</p>
+    <section id="home">
+      <h1>Look up any US market</h1>
+      <p class="lede">Type a town, county or metro. You get its county and metro next to the US, with every number linked to the government or company source it came from and the period it covers.</p>
+      <div class="examples" id="examples"></div>
+      <p class="muted small" id="built-home"></p>
     </section>
 
     <section id="result" hidden>
-      <div class="result-head">
-        <h2 id="title"></h2>
-        <div class="actions">
+      <div class="loc-head">
+        <div>
+          <p class="eyebrow" id="context"></p>
+          <div class="chips" id="chips"></div>
+        </div>
+        <div class="tools">
+          <label class="toggle"><input type="checkbox" id="showsrc"> Show sources</label>
+          <button id="copy" type="button">Copy link</button>
           <button id="csv" type="button">Download CSV</button>
-          <button id="clear" type="button">Clear</button>
         </div>
       </div>
-      <p id="context" class="muted"></p>
-      <div class="tablewrap">
-        <table id="table"></table>
-      </div>
-      <p class="muted small">Hover or tap a number for its period. The source link in each row opens the publisher's page; the request behind every number is in the CSV.</p>
+      <div class="related" id="related"></div>
+
+      <h2 class="h-key" id="key-title"></h2>
+      <div class="cards" id="cards"></div>
+
+      <nav class="secnav" id="secnav" aria-label="Sections"></nav>
+      <div id="sections"></div>
+
+      <details class="panel notes">
+        <summary>Data notes for these locations</summary>
+        <ul id="notes"></ul>
+      </details>
     </section>
 
     <section class="panel" id="blind">
       <h2>What this can't tell you</h2>
-      <p>These numbers show whether the demand drivers are there. They don't show whether a deal works. Free government data doesn't cover:</p>
+      <p class="muted">These numbers show whether the demand is there, not whether a deal works. Not covered:</p>
       <ul id="blindlist"></ul>
     </section>
   </main>
 
   <footer>
-    <p id="built" class="muted small"></p>
-    <p class="muted small">Sources: Census (population estimates, ACS, building permits), BLS (CES, LAUS, QCEW, CPI), BEA, FRED (FHFA, Realtor.com, BEA price parities, Freddie Mac, Treasury) and HUD Fair Market Rents.</p>
+    <p class="muted small" id="built"></p>
+    <p class="muted small">Sources: Census (population estimates, ACS, building permits), BLS (CES, LAUS, QCEW, CPI), BEA, FRED (FHFA, Realtor.com, Freddie Mac, Treasury), HUD Fair Market Rents, GSA lease inventory, Zillow Research, Redfin Data Center and Apartment List.</p>
   </footer>
 
+  <div id="tip" class="tip" hidden></div>
   <script src="config.js"></script>
   <script src="api.js"></script>
   <script src="app.js"></script>

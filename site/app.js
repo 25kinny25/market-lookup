@@ -1,11 +1,8 @@
 (function () {
   const $ = (s) => document.querySelector(s);
-  const q = $("#q"), list = $("#suggest");
-  let columns = []; // location documents shown as columns, US always last
-  let meta = null;
-  let us = null;
-  let timer = null;
-  let active = -1;
+  const q = $("#q"), list = $("#suggest"), tip = $("#tip");
+  let columns = []; // location documents shown as columns; the US is always added last
+  let meta = null, us = null, timer = null, active = -1, context = "";
 
   const el = (tag, attrs = {}, ...kids) => {
     const n = document.createElement(tag);
@@ -15,52 +12,98 @@
     for (const k of kids) if (k != null) n.append(k);
     return n;
   };
+  const svgEl = (tag, attrs = {}) => {
+    const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    return n;
+  };
 
-  function fmt(metric, v) {
+  // "Baltimore-Columbia-Towson, MD metro area" -> "Baltimore metro"; "Towson CDP, MD" -> "Towson, MD"
+  const short = (d) => {
+    if (!d) return "";
+    if (d.level === "us") return "US";
+    if (d.level === "cbsa") return d.name.split(/[-,]/)[0] + (/micro/i.test(d.name) ? " micro" : " metro");
+    return d.name;
+  };
+  const placeName = (n) => n.replace(/ (CDP|city|town|village|borough|municipality)(?=,)/, "");
+  const levelTag = (d) => (d.level === "cbsa" ? (/micro/i.test(d.name) ? "Micro area" : "Metro") : d.level === "county" ? "County" : "");
+
+  // ---------- number formats
+  const unitOf = (k) => (meta.metrics[k] || {}).unit || "";
+  const RATE_UNITS = new Set(["%", "%/yr", "pts"]);
+  function fmt(k, v, opts = {}) {
     if (v == null || Number.isNaN(v)) return "—";
-    const m = meta.metrics[metric] || {};
+    const m = meta.metrics[k] || {};
     const unit = m.unit || "";
-    const signed = /growth|change|momentum/i.test(m.label || "");
+    const signed = opts.signed ?? /growth|change|momentum|minus/i.test(m.label || "");
     const sign = (x, s) => (signed && x > 0 ? "+" : "") + s;
-    const n1 = (x) => x.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const n1 = (x) => (Math.abs(x) < 0.05 ? 0 : x).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    if (Math.abs(v) < 0.05 && ["%", "%/yr", "pts"].includes(unit)) v = 0;
+    const money = (x) => (Math.abs(x) >= 1e6 ? "$" + (x / 1e6).toFixed(2) + "M" : "$" + Math.round(x).toLocaleString("en-US"));
     switch (unit) {
       case "%": return sign(v, n1(v) + "%");
       case "%/yr": return sign(v, n1(v) + "%/yr");
       case "pts": return sign(v, n1(v) + " pts");
-      case "$": return "$" + Math.round(v).toLocaleString("en-US");
+      case "$": return money(v);
       case "$/month": return "$" + Math.round(v).toLocaleString("en-US") + "/mo";
-      case "thousands": return n1(v) + "K";
+      case "thousands": return v >= 1000 ? (v / 1000).toFixed(2) + "M" : n1(v) + "K";
       case "ratio": return v.toFixed(2);
       case "count": return Math.round(v).toLocaleString("en-US");
       case "days": return Math.round(v) + " days";
       case "months": return n1(v) + " mo";
-      case "thousand sq ft": return Math.round(v).toLocaleString("en-US") + "K sf";
+      case "thousand sq ft": return v >= 1000 ? (v / 1000).toFixed(2) + "M sf" : Math.round(v).toLocaleString("en-US") + "K sf";
       default: return sign(v, n1(v));
     }
   }
+  // difference from the US: points for rates, percent for levels
+  function vsUS(k, v, u) {
+    if (v == null || u == null) return null;
+    const unit = unitOf(k);
+    if (RATE_UNITS.has(unit)) {
+      const d = v - u;
+      return { d: Math.abs(d) < 0.05 ? 0 : d, text: (d > 0 ? "+" : "") + d.toFixed(1) + " pts" };
+    }
+    if (unit === "per 1,000" || unit === "years") {
+      const d = v - u;
+      return { d: Math.abs(d) < 0.05 ? 0 : d, text: (d > 0 ? "+" : "") + d.toFixed(1) + (unit === "years" ? " yrs" : "") };
+    }
+    if (["count", "thousand sq ft", "thousands"].includes(unit) || !u) return null; // sizes aren't comparable to the US
+    const d = (v / u - 1) * 100;
+    return { d: Math.abs(d) < 0.5 ? 0 : d, text: Math.abs(d) < 0.5 ? "same" : (d > 0 ? "+" : "") + Math.round(d) + "%" };
+  }
+
+  // ---------- tooltip
+  function showTip(text, x, y) { tip.textContent = text; tip.hidden = false; tip.style.left = x + 12 + "px"; tip.style.top = y + 12 + "px"; }
+  const hideTip = () => (tip.hidden = true);
 
   // ---------- search
+  async function runSearch(text) {
+    let hits = [];
+    try { hits = await DataAPI.search(text); } catch (e) { hits = []; }
+    return hits;
+  }
   q.addEventListener("input", () => {
     clearTimeout(timer);
     timer = setTimeout(async () => {
       const text = q.value.trim();
       if (text.length < 2) { list.hidden = true; return; }
-      let hits = [];
-      try { hits = await DataAPI.search(text); } catch (e) { hits = []; }
+      const hits = await runSearch(text);
       list.replaceChildren(...hits.map((h, i) => {
         const tag = h.type === "place" ? "Town" : h.type === "county" ? "County" : "Metro";
         const li = el("li", { role: "option", "data-i": i },
-          el("span", { class: "tag", text: tag }), el("span", { class: "nm", text: h.name }));
-        const add = el("button", { type: "button", class: "add", text: "+ Compare" });
-        add.addEventListener("mousedown", (ev) => { ev.preventDefault(); ev.stopPropagation(); pick(h, true); });
-        li.append(add);
+          el("span", { class: "tag", text: tag }), el("span", { class: "nm", text: h.type === "place" ? placeName(h.name) : h.name }));
+        if (columns.length) {
+          const add = el("button", { type: "button", class: "add", text: "+ Compare" });
+          add.addEventListener("mousedown", (ev) => { ev.preventDefault(); ev.stopPropagation(); pick(h, true); });
+          li.append(add);
+        }
         li.addEventListener("mousedown", (ev) => { ev.preventDefault(); pick(h, false); });
         return li;
       }));
-      if (!hits.length) list.replaceChildren(el("li", { class: "none", text: "No match. Try \"Town, ST\" or a county name." }));
+      if (!hits.length) list.replaceChildren(el("li", { class: "none", text: "No match. Try \"Town, ST\", a county or a metro name." }));
       active = -1;
       list.hidden = false;
-    }, 150);
+    }, 120);
   });
   q.addEventListener("keydown", (ev) => {
     const items = [...list.querySelectorAll("li[data-i]")];
@@ -77,68 +120,204 @@
 
   async function pick(hit, compare) {
     list.hidden = true;
-    q.value = hit.name;
+    q.value = "";
+    q.blur();
     const ids = hit.go || [hit.id];
     const docs = (await Promise.all(ids.map((id) => DataAPI.location(id).catch(() => null)))).filter(Boolean);
-    const context = hit.type === "place"
-      ? `${hit.name} is a town; shown here are the ${docs.length > 1 ? "county and metro" : "area"} it sits in.`
-      : hit.type === "county" && docs.length > 1 ? `${hit.name} is part of the ${docs[1].name}.` : "";
+    if (!docs.length) return;
     if (compare) {
       for (const d of docs) if (!columns.some((c) => c.id === d.id)) columns.push(d);
     } else {
       columns = docs;
-      $("#context").textContent = context;
+      context = hit.type === "place"
+        ? `${placeName(hit.name)} is a town, so you see the ${docs.length > 1 ? "county and metro" : "area"} it's in`
+        : "";
     }
-    location.hash = "loc=" + columns.map((c) => c.id).join(",");
+    update();
+    window.scrollTo({ top: 0 });
+  }
+  async function addIds(ids) {
+    const docs = (await Promise.all(ids.map((id) => DataAPI.location(id).catch(() => null)))).filter(Boolean);
+    for (const d of docs) if (!columns.some((c) => c.id === d.id)) columns.push(d);
+    update();
+  }
+  function update() {
+    history.replaceState(null, "", columns.length ? "#loc=" + columns.map((c) => c.id).join(",") : location.pathname);
     render();
   }
 
-  // ---------- table
-  function render() {
-    $("#empty").hidden = columns.length > 0;
-    $("#result").hidden = columns.length === 0;
-    if (!columns.length) return;
-    $("#title").textContent = columns.map((c) => c.name).join(" · ");
+  // ---------- header: chips and related places
+  function renderHead() {
+    $("#context").textContent = context;
+    const chips = columns.map((c, i) => {
+      const x = el("button", { type: "button", class: "x", "aria-label": "Remove " + c.name, text: "×" });
+      x.addEventListener("click", () => { columns.splice(i, 1); if (!columns.length) context = ""; update(); });
+      return el("span", { class: "chip" + (i === 0 ? " first" : "") }, el("span", { class: "tag", text: levelTag(c) }), el("span", { text: c.name }), x);
+    });
+    const add = el("button", { type: "button", class: "chip chip-add", text: "+ Add a location to compare" });
+    add.addEventListener("click", () => { q.focus(); });
+    $("#chips").replaceChildren(...chips, add);
+
+    const rel = $("#related");
+    rel.replaceChildren();
+    const first = columns[0];
+    const want = [];
+    for (const p of first.parents || []) if (!columns.some((c) => c.id === p)) want.push(["Part of", p]);
+    for (const p of (first.counties || []).slice(0, 40)) if (!columns.some((c) => c.id === p)) want.push(["Counties in this metro", p]);
+    if (!want.length) return;
+    Promise.all(want.map(([, id]) => DataAPI.location(id).catch(() => null))).then((docs) => {
+      let lastLbl = null;
+      want.forEach(([lbl, id], i) => {
+        const d = docs[i];
+        if (!d) return;
+        if (lbl !== lastLbl) { rel.append(el("span", { class: "lbl", text: lbl + ":" })); lastLbl = lbl; }
+        const b = el("button", { type: "button", title: "Add as a column", text: "+ " + (d.level === "cbsa" ? d.name : d.name.replace(/, [A-Z]{2}$/, "")) });
+        b.addEventListener("click", () => addIds([id]));
+        rel.append(b);
+      });
+    });
+  }
+
+  // ---------- key numbers
+  const KEY = [
+    { k: "pop_k", sub: "pop_g5", subl: "over 5 years", series: "Population", label: "Population" },
+    { k: "jobs_k", sub: "job_g1", subl: "jobs, last 12 months", series: "Nonfarm jobs", label: "Nonfarm jobs" },
+    { k: "unemp", sub: "unemp_chg", subl: "vs a year earlier", series: "Unemployment rate", label: "Unemployment rate" },
+    { k: "med_hhi", sub: "inc_g5_real", subl: "real, about 5 years", label: "Median household income" },
+    { k: "zori", sub: "zori_g1", subl: "last 12 months", series: "zori", label: "Typical asking rent (Zillow)", alt: { k: "median_rent", sub: "rent_g5_real", subl: "real, about 5 years", label: "Median gross rent (Census)" } },
+    { k: "zhvi", sub: "zhvi_g1", subl: "last 12 months", series: "zhvi", label: "Typical home value (Zillow)", alt: { k: "home_value", label: "Median home value (Census)" } },
+    { k: "fmr_2br", sub: "fmr_g1", subl: "last year", series: "HUD Fair Market Rent", label: "HUD Fair Market Rent, 2-bed" },
+    { k: "fed_lease_ksf", sub: "fed_lease_exp24_share", subl: "expires within 24 months", label: "Federally leased space", subPlain: true },
+  ];
+  function seriesFor(doc, name) {
+    if (!name || !doc.series) return null;
+    const key = Object.keys(doc.series).find((s) => s.startsWith(name));
+    const pts = key ? doc.series[key] : null;
+    return pts && pts.length > 2 ? pts.slice(-24) : null;
+  }
+  function spark(pts) {
+    const W = 200, H = 38, P = 3;
+    const vals = pts.map((p) => p[1]);
+    const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+    const x = (i) => P + (i * (W - 2 * P)) / (pts.length - 1);
+    const y = (v) => H - P - ((v - lo) / span) * (H - 2 * P);
+    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", role: "img", "aria-label": `Trend from ${pts[0][0]} to ${pts[pts.length - 1][0]}` });
+    svg.append(svgEl("path", { d: pts.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(p[1]).toFixed(1)).join(" "), fill: "none", stroke: "var(--spark)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round", "vector-effect": "non-scaling-stroke" }));
+    const last = pts.length - 1;
+    svg.append(svgEl("circle", { cx: x(last), cy: y(pts[last][1]), r: 3.5, fill: "var(--accent)" }));
+    const dot = svgEl("circle", { r: 4, fill: "var(--text)", visibility: "hidden" });
+    svg.append(dot);
+    svg.addEventListener("mousemove", (ev) => {
+      const r = svg.getBoundingClientRect();
+      const i = Math.max(0, Math.min(last, Math.round(((ev.clientX - r.left) / r.width) * last)));
+      dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(pts[i][1])); dot.setAttribute("visibility", "visible");
+      showTip(`${String(pts[i][0]).slice(0, 7)}: ${Number(pts[i][1]).toLocaleString("en-US", { maximumFractionDigits: 1 })}`, ev.clientX, ev.clientY);
+    });
+    svg.addEventListener("mouseleave", () => { dot.setAttribute("visibility", "hidden"); hideTip(); });
+    return svg;
+  }
+  function renderCards() {
+    const d = columns[0];
+    $("#key-title").textContent = "Key numbers for " + short(d) + (d.level === "county" ? "" : "");
+    const cards = [];
+    for (let spec of KEY) {
+      if (!d.metrics[spec.k] && spec.alt && d.metrics[spec.alt.k]) spec = spec.alt;
+      const v = d.metrics[spec.k];
+      if (!v || v.value == null) continue;
+      const card = el("div", { class: "card", title: `${meta.metrics[spec.k].label}: ${v.period}. Source: ${v.source}` },
+        el("span", { class: "lbl", text: spec.label }),
+        el("span", { class: "val", text: fmt(spec.k, v.value) }));
+      const s = spec.sub && d.metrics[spec.sub];
+      if (s && s.value != null) {
+        const txt = spec.subPlain ? fmt(spec.sub, s.value, { signed: false }) : fmt(spec.sub, s.value, { signed: true });
+        const cls = spec.subPlain || Math.abs(s.value) < 0.05 ? "" : s.value > 0 ? "up" : "down";
+        card.append(el("span", { class: "sub" }, el("span", { class: cls, text: txt }), " " + spec.subl));
+      }
+      const uv = us && us.metrics[spec.k];
+      if (uv && uv.value != null && d.level !== "us" && !["fed_lease_ksf", "pop_k", "jobs_k"].includes(spec.k)) {
+        card.append(el("span", { class: "cmp", text: "US: " + fmt(spec.k, uv.value) }));
+      } else if (spec.sub && us && us.metrics[spec.sub] && d.level !== "us") {
+        card.append(el("span", { class: "cmp", text: "US: " + fmt(spec.sub, us.metrics[spec.sub].value, { signed: !spec.subPlain }) + " " + spec.subl }));
+      }
+      const pts = seriesFor(d, spec.series);
+      if (pts) card.append(spark(pts));
+      cards.push(card);
+    }
+    $("#cards").replaceChildren(...cards);
+  }
+
+  // ---------- tables
+  function renderSections() {
     const cols = [...columns, us].filter(Boolean);
-    const t = $("#table");
-    const head = el("tr", {}, el("th", { text: "Metric" }),
-      ...cols.map((c, i) => {
-        const th = el("th", { class: "num" }, el("span", { text: c.name }));
-        if (c !== us) {
-          const x = el("button", { type: "button", class: "x", "aria-label": "Remove " + c.name, text: "×" });
-          x.addEventListener("click", () => { columns.splice(i, 1); location.hash = "loc=" + columns.map((d) => d.id).join(","); render(); });
-          th.append(x);
-        }
-        return th;
-      }),
-      el("th", { text: "Source" }));
-    const body = [];
-    for (const [section, keys] of meta.sections) {
-      const present = keys.filter((k) => cols.some((c) => c.metrics[k]));
-      if (!present.length) continue;
-      body.push(el("tr", { class: "sec" }, el("th", { colspan: cols.length + 2, text: section })));
-      for (const k of present) {
+    const single = columns.length === 1;
+    const nav = [], secs = [];
+    meta.sections.forEach(([section, keys], si) => {
+      const present = keys.filter((k) => cols.some((c) => c.metrics[k] && c.metrics[k].value != null));
+      if (!present.length) return;
+      const id = "s" + si;
+      nav.push(el("a", { href: "#" + id, text: section.replace("Market data from ", "") }));
+      const head = el("tr", {}, el("th", { text: "Measure" }),
+        ...cols.map((c) => el("th", { class: "num" + (c === us ? " us" : ""), text: short(c) })),
+        single ? el("th", { class: "num", text: "vs US" }) : null,
+        el("th", { class: "src", text: "Source and period" }));
+      const rows = present.map((k) => {
         const m = meta.metrics[k];
-        const first = cols.map((c) => c.metrics[k]).find(Boolean);
         const tr = el("tr", {}, el("th", { scope: "row", text: m.label }));
         for (const c of cols) {
           const v = c.metrics[k];
-          const td = el("td", { class: "num" + (c === us ? " us" : ""), text: v ? fmt(k, v.value) : "—" });
-          if (v) td.title = v.period;
+          const has = v && v.value != null;
+          const td = el("td", { class: "num" + (c === us ? " us" : "") + (has ? "" : " blank"), text: has ? fmt(k, v.value) : "—" });
+          if (has) td.title = `${v.period} · ${v.source}`;
           tr.append(td);
         }
-        const src = el("td", { class: "src" });
-        const a = el("a", { href: (first && first.page) || m.page, target: "_blank", rel: "noopener noreferrer", text: m.source });
-        src.append(a, el("div", { class: "muted small", text: first ? first.period : "" }));
+        if (single) {
+          const a = columns[0].metrics[k], u = us && us.metrics[k];
+          const d = a && u ? vsUS(k, a.value, u.value) : null;
+          tr.append(el("td", { class: "num vs " + (d ? (d.d > 0 ? "up" : d.d < 0 ? "down" : "") : "muted"), text: d ? d.text : "" }));
+        }
+        const first = cols.map((c) => c.metrics[k]).find((v) => v && v.value != null);
+        const src = el("td", { class: "src" },
+          el("a", { href: (first && first.page) || m.page, target: "_blank", rel: "noopener noreferrer", text: m.source }),
+          el("div", { class: "per", text: first ? first.period : "" }));
         tr.append(src);
-        body.push(tr);
-      }
-    }
-    t.replaceChildren(el("thead", {}, head), el("tbody", {}, ...body));
+        return tr;
+      });
+      secs.push(el("section", { class: "sec", id },
+        el("h3", { text: section }),
+        el("div", { class: "tablewrap" }, el("table", {},
+          el("colgroup", {}, el("col", { class: "c-measure" }), ...cols.map(() => el("col", {})), single ? el("col", {}) : null, el("col", { class: "c-src" })),
+          el("thead", {}, head), el("tbody", {}, ...rows)))));
+    });
+    $("#secnav").replaceChildren(...nav);
+    $("#sections").replaceChildren(...secs);
   }
 
-  $("#clear").addEventListener("click", () => { columns = []; location.hash = ""; $("#context").textContent = ""; q.value = ""; render(); });
+  function renderNotes() {
+    const names = columns.map((c) => c.name.replace(/ metro area| micro area/i, ""));
+    const notes = (meta.notes || []).filter((n) => names.some((nm) => n.includes(nm)));
+    $("#notes").replaceChildren(...(notes.length ? notes : ["No notes for these locations."]).map((n) => el("li", { text: n.trim() })));
+  }
 
+  function render() {
+    $("#home").hidden = columns.length > 0;
+    $("#result").hidden = columns.length === 0;
+    document.title = columns.length ? short(columns[0]) + " · Market lookup" : "Market lookup";
+    if (!columns.length) return;
+    renderHead();
+    renderCards();
+    renderSections();
+    renderNotes();
+  }
+
+  // ---------- tools
+  $("#showsrc").addEventListener("change", (e) => {
+    document.body.classList.toggle("sources", e.target.checked);
+    try { localStorage.setItem("showsrc", e.target.checked ? "1" : ""); } catch (_) {}
+  });
+  $("#copy").addEventListener("click", async (e) => {
+    try { await navigator.clipboard.writeText(location.href); e.target.textContent = "Copied"; } catch (_) { e.target.textContent = "Copy failed"; }
+    setTimeout(() => (e.target.textContent = "Copy link"), 1500);
+  });
   $("#csv").addEventListener("click", () => {
     const cols = [...columns, us].filter(Boolean);
     const rows = [["location", "metric", "label", "value", "unit", "period", "source", "source_page", "request"]];
@@ -147,7 +326,7 @@
       rows.push([c.name, k, m.label, v.value, m.unit, v.period, v.source, v.page, v.request]);
     }
     const csv = rows.map((r) => r.map((x) => `"${String(x ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
-    const a = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: "market_lookup.csv" });
+    const a = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: "market_lookup_" + columns.map((c) => c.id).join("_") + ".csv" });
     document.body.append(a); a.click(); a.remove();
   });
 
@@ -157,16 +336,28 @@
       meta = await DataAPI.meta();
       us = await DataAPI.location("us");
     } catch (e) {
-      $("#empty").replaceChildren(el("p", { text: "The data isn't available yet. If you're running this locally, build it first with pipeline/national.py." }));
+      $("#home").replaceChildren(el("p", { text: "The data isn't available yet. If you're running this locally, build it first with pipeline/national.py." }));
       return;
     }
-    $("#built").textContent = `Data built ${meta.built}.`;
+    try { if (localStorage.getItem("showsrc")) { $("#showsrc").checked = true; document.body.classList.add("sources"); } } catch (_) {}
+    const built = `Data last refreshed ${meta.built}.`;
+    $("#built").textContent = built;
+    $("#built-home").textContent = built;
     $("#blindlist").replaceChildren(...meta.blind_spots.map((b) => el("li", { text: b })));
+    for (const ex of ["Annapolis, MD", "Towson, MD", "Raleigh, NC", "Charleston, SC", "Trenton, NJ"]) {
+      const b = el("button", { type: "button", text: ex });
+      b.addEventListener("click", async () => {
+        const hits = await runSearch(ex);
+        if (hits.length) pick(hits[0], false);
+        else { b.disabled = true; b.title = "Not in this build"; }
+      });
+      $("#examples").append(b);
+    }
     const m = location.hash.match(/loc=([^&]+)/);
     if (m) {
-      const ids = m[1].split(",").filter((x) => /^[a-z]+-?\d*$/.test(x));
+      const ids = m[1].split(",").filter((x) => /^[a-z]+(-\d+)?$/.test(x));
       columns = (await Promise.all(ids.map((id) => DataAPI.location(id).catch(() => null)))).filter(Boolean);
-      render();
     }
+    render();
   })();
 })();
