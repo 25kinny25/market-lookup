@@ -30,6 +30,14 @@ METRICS = {
                      "https://www.census.gov/programs-surveys/bds.html"),
     "cbp_office_estabs_g5": ("Office-using establishments (finance, professional services, information), 5-year change",
                              "%", "Census County Business Patterns", "https://www.census.gov/programs-surveys/cbp.html"),
+    "cbp_estabs": ("Business establishments, all industries", "count", "Census County Business Patterns",
+                   "https://www.census.gov/programs-surveys/cbp.html"),
+    "cbp_estabs_g5": ("Business establishments, all industries, 5-year change", "%", "Census County Business Patterns",
+                      "https://www.census.gov/programs-surveys/cbp.html"),
+    "cbp_retail_estabs_g5": ("Retail establishments (NAICS 44-45), 5-year change", "%", "Census County Business Patterns",
+                             "https://www.census.gov/programs-surveys/cbp.html"),
+    "cbp_ind_estabs_g5": ("Industrial establishments (manufacturing, wholesale, transportation and warehousing), 5-year change",
+                          "%", "Census County Business Patterns", "https://www.census.gov/programs-surveys/cbp.html"),
     "cbp_med_estabs": ("Doctors', dentists' and other health practitioners' offices", "count",
                        "Census County Business Patterns", "https://www.census.gov/programs-surveys/cbp.html"),
     "cbp_med_per10k": ("Health practitioners' offices per 10,000 residents", "per 10,000",
@@ -66,13 +74,13 @@ METRICS = {
 RANGES = {"bds_entry_rate": (2, 25), "bds_exit_rate": (2, 25), "bds_net_rate": (-10, 10), "qwi_hire_rate": (10, 150),
           "qwi_office_hire_rate": (5, 150), "qwi_turnover": (2, 25), "qwi_net_rate": (-15, 15), "qwi_office_net_rate": (-25, 25), "cbp_med_per10k": (0, 60), "nri_score": (0, 100),
           "irs_in_agi": (10000, 600000), "irs_out_agi": (10000, 600000)}
-BETTER = {"qwi_net_rate": 1, "qwi_office_net_rate": 1, "bds_entry_rate": 1, "bds_net_rate": 1, "bds_exit_rate": -1, "cbp_office_estabs_g5": 1, "cbp_med_estabs_g5": 1,
+BETTER = {"qwi_net_rate": 1, "qwi_office_net_rate": 1, "bds_entry_rate": 1, "bds_net_rate": 1, "bds_exit_rate": -1, "cbp_office_estabs_g5": 1, "cbp_med_estabs_g5": 1, "cbp_estabs_g5": 1, "cbp_retail_estabs_g5": 1, "cbp_ind_estabs_g5": 1,
           "irs_net_agi": 1, "fed_contracts_g5": 1, "nri_score": -1,
           "nri_eal_rate": -1}
 SECTION_ADDS = {  # section name in national.SECTIONS -> metrics to append
     "Demand: people and households": ["irs_net_agi", "irs_in_agi", "irs_out_agi"],
     "Demand: jobs": ["qwi_net_rate", "qwi_office_net_rate", "qwi_hire_rate", "qwi_office_hire_rate", "qwi_turnover", "bds_entry_rate", "bds_exit_rate",
-                     "bds_net_rate", "cbp_office_estabs_g5", "cbp_med_estabs", "cbp_med_per10k", "cbp_med_estabs_g5"],
+                     "bds_net_rate", "cbp_estabs", "cbp_estabs_g5", "cbp_office_estabs_g5", "cbp_retail_estabs_g5", "cbp_ind_estabs_g5", "cbp_med_estabs", "cbp_med_per10k", "cbp_med_estabs_g5"],
     "Risk": ["nri_score", "nri_eal_rate", "fed_contracts", "fed_contracts_pc", "fed_contracts_g5"],
 }
 
@@ -109,6 +117,8 @@ def _code(rec, level):
         return rec["state"].zfill(2) + rec["county"].zfill(3)
     if level == "cbsa":
         return rec[METRO_FOR.split(":")[0]]
+    if level == "zip":
+        return str(rec.get("zip code") or rec.get("zipcode") or "").zfill(5)
     return "00000"
 
 
@@ -156,6 +166,12 @@ class BDS:
 class CBP:
     OFFICE = ("51", "52", "54")
     MED = ("6211", "6212", "6213")
+    ALL = ("00",)
+    RETAIL = ("44-45",)
+    IND = ("31-33", "42", "48-49")
+    GROUPS = (("cbp_office_estabs_g5", OFFICE), ("cbp_med_estabs_g5", MED), ("cbp_estabs_g5", ALL),
+              ("cbp_retail_estabs_g5", RETAIL), ("cbp_ind_estabs_g5", IND))
+    ZIP_SRC = ("Census ZIP Code Business Patterns (by USPS ZIP code)", "https://www.census.gov/programs-surveys/cbp.html")
 
     def __init__(self):
         self.year, self.data, self.url = None, {}, {}
@@ -172,11 +188,25 @@ class CBP:
         M.log(f"County Business Patterns {self.year} vs {self.year - 5}: "
               f"{len(self.data.get((self.year, 'county'), {}))} counties")
 
+    def load_zips(self):
+        """ZIP Code Business Patterns for the same two years: one call per year, every ZIP. Establishment counts are
+        never suppressed in CBP (only jobs and payroll are), so sums over industries are safe."""
+        if not self.year:
+            return False
+        ok = all(self._pull(y, "zip") for y in (self.year, self.year - 5))
+        M.log(f"ZIP Business Patterns {self.year} vs {self.year - 5}: "
+              f"{len(self.data.get((self.year, 'zip'), {})):,} ZIPs" + ("" if ok else " (a year failed)"))
+        return ok
+
     def _pull(self, year, level):
-        codes = self.OFFICE + self.MED
+        codes = self.OFFICE + self.MED + self.ALL + self.RETAIL + self.IND
         for var in ("NAICS2022", "NAICS2017"):
-            params = [("get", f"ESTAB,{var}")] + FOR[level][:1] + [(var, c) for c in codes]
-            rows, u = _census(f"{year}/cbp", params)
+            if level == "zip":  # 2018 and earlier sit in a separate "zbp" dataset with its own geography name
+                path, fr = (f"{year}/zbp", [("for", "zipcode:*")]) if year <= 2018 else (f"{year}/cbp", [("for", "zip code:*")])
+            else:
+                path, fr = f"{year}/cbp", FOR[level][:1]
+            params = [("get", f"ESTAB,{var}")] + fr + [(var, c) for c in codes]
+            rows, u = _census(path, params)
             if rows:
                 out = self.data.setdefault((year, level), {})
                 for r in rows:
@@ -192,30 +222,34 @@ class CBP:
             if not rows or any(r is None for r in rows):
                 return None
             out = {}
-            for code in self.OFFICE + self.MED:
+            for code in self.OFFICE + self.MED + self.ALL + self.RETAIL + self.IND:
                 vals = [r.get(code) for r in rows]
                 out[code] = None if any(v is None for v in vals) else sum(vals)
             return out
-        return self.data.get((year, g.level), {}).get(g.code)
+        return self.data.get((year, "zip" if g.level == "zcta" else g.level), {}).get(g.code)
 
     def metrics(self, g, add, pop_k):
         now, old = self._get(self.year, g), self._get(self.year - 5, g)
         if not now:
             return
-        lvl = "county" if g.level == "cbsa" else g.level
+        lvl = {"cbsa": "county", "zcta": "zip"}.get(g.level, g.level)
         u = self.url.get((self.year, lvl), "")
         per = f"{self.year} (March)" + (", summed from the metro's counties" if g.level == "cbsa" else "")
+        if g.level == "zcta":
+            per = f"{self.year} (March), by USPS ZIP code"
+            add = (lambda a: lambda k, v, p, url: a(k, v, p, url, src=self.ZIP_SRC))(add)
 
         def total(d, codes):
             vals = [d.get(c) for c in codes]
             return None if any(v is None for v in vals) else sum(vals)  # a suppressed industry makes the sum unreliable
         med = total(now, self.MED)
+        add("cbp_estabs", total(now, self.ALL), per, u)
         add("cbp_med_estabs", med, per, u)
         if med is not None and pop_k:
             add("cbp_med_per10k", med / (pop_k * 1000) * 10000, per, u)
         if old:
             pu = u + " | " + self.url.get((self.year - 5, lvl), "")
-            for key, codes in (("cbp_office_estabs_g5", self.OFFICE), ("cbp_med_estabs_g5", self.MED)):
+            for key, codes in self.GROUPS:
                 a, b = total(now, codes), total(old, codes)
                 if a is not None and b:
                     add(key, (a / b - 1) * 100, f"{self.year - 5}-{self.year}", pu)

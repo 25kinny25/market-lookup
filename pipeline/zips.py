@@ -4,8 +4,10 @@ ZIP pages: the Census publishes its survey (ACS 5-year) for ZIP Code Tabulation 
 5-digit ZIP codes), and Zillow publishes rents and home values by ZIP. Everything else (jobs, wages, permits) is only
 published for counties and metros, so a ZIP page opens next to its main county and metro.
 
-Main county: HUD's USPS ZIP-county crosswalk gives each county's share of the ZIP's residential addresses (needs the
-HUD token); without it, the Census 2020 ZCTA-county file gives the share of land area instead (labelled).
+Main county: from Census files only. 2020 Census tract populations are split across ZIPs by land area (Census
+2020 ZCTA-tract file), giving each county's share of the ZIP's residents; the largest is the main county. If that
+fails, the ZCTA-county file's land-area shares are used instead (labelled). The town label is the Census place
+covering most of the ZIP's land (ZCTA-place file).
 
 Name lookups: many places people search for (Hunt Valley, MD) are not Census towns. The USGS Geographic Names file
 lists them with a location; each is matched to the nearest ZIP and nearest Census town by straight-line distance,
@@ -21,51 +23,78 @@ import zipfile
 import market_pull as M
 
 REL = "https://www2.census.gov/geo/docs/maps-data/data/rel2020/zcta520/tab20_zcta520_county20_natl.txt"
-HUD = "https://www.huduser.gov/hudapi/public/usps?type=2&query=All"
+REL_TRACT = "https://www2.census.gov/geo/docs/maps-data/data/rel2020/zcta520/tab20_zcta520_tract20_natl.txt"
+REL_PLACE = "https://www2.census.gov/geo/docs/maps-data/data/rel2020/zcta520/tab20_zcta520_place20_natl.txt"
 GAZ = "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/{y}_Gazetteer/{y}_Gaz_{kind}_national.zip"
 GNIS = "https://prd-tnm.s3.amazonaws.com/StagedProducts/GeographicNames/DomesticNames/DomesticNames_AllStates_Text.zip"
 ZILLOW = {"zhvi": "zhvi/Zip_zhvi_uc_sfrcondo_tier_0.33_0.67_sm_sa_month.csv", "zori": "zori/Zip_zori_uc_sfrcondomfr_sm_month.csv"}
 ZIP_MIN_POP = 1000
 
 
-def zip_county():
-    """{zcta: {"county", "share", "how", "city", "others": [(county, share)]}}"""
-    parts = {}
-    city = {}
-    how = None
-    if M.KEYS.get("hud"):
+def _tract_pop():
+    """{11-digit tract: 2020 Census residents}, one Census API call per state (cached for good: 2020 doesn't change)."""
+    import more_sources as X
+    out = {}
+    for fips in X.ALL_STATES + ["11"]:
+        u = (f"https://api.census.gov/data/2020/dec/pl?get=P1_001N&for=tract:*&in=state:{fips}%20county:*"
+             + (f"&key={M.KEYS['census']}" if M.KEYS.get("census") else ""))
         try:
-            status, body = M.http(HUD, headers={"Authorization": f"Bearer {M.KEYS['hud']}"}, timeout=300, tries=3)
-            if status == 200 and body:
-                res = (json.loads(body).get("data") or {}).get("results") or []
-                for r in res:
-                    z, c, w = str(r.get("zip", "")).zfill(5), str(r.get("geoid", "")).zfill(5), M.num(r.get("res_ratio"))
-                    if w is None:
-                        continue
-                    parts.setdefault(z, {})[c] = parts.get(z, {}).get(c, 0) + w
-                    if r.get("city"):
-                        city[z] = (str(r["city"]).title(), r.get("state") or "")
-                if parts:
-                    how = "residential addresses (HUD-USPS ZIP crosswalk)"
-            else:
-                M.log(f"ZIPs: HUD ZIP-county crosswalk answered {status}; using Census land-area shares")
+            body = M.cached(u, f"pl2020_tracts_{fips}.json", 3650)
+            rows = json.loads(body) if body else []
         except Exception as e:  # noqa: BLE001
-            M.log(f"ZIPs: HUD ZIP-county crosswalk failed ({M.redact(str(e))[:120]}); using Census land-area shares")
+            M.log(f"ZIPs: 2020 tract counts failed for state {fips}: {M.redact(str(e))[:120]}")
+            rows = []
+        for r in rows[1:]:
+            d = dict(zip(rows[0], r))
+            out[d["state"] + d["county"] + d["tract"]] = int(d["P1_001N"] or 0)
+    return out
+
+
+def _rel(url, name, other):
+    """Rows of a Census 2020 ZCTA relationship file: (zcta, other GEOID, land area of the part, land area of other)."""
+    body = M.cached(url, name, 3650)
+    if not body:
+        return
+    for r in csv.DictReader(io.StringIO(body.decode("utf-8-sig", "replace")), delimiter="|"):
+        z, o, a = r.get("GEOID_ZCTA5_20"), r.get(f"GEOID_{other}_20"), M.num(r.get("AREALAND_PART"))
+        if z and o and a:
+            yield z, o, a, M.num(r.get(f"AREALAND_{other}_20")) or 0, r.get(f"NAMELSAD_{other}_20") or ""
+
+
+def zip_county():
+    """{zcta: {"county", "share", "how", "city", "others": [(county, share)]}}, from Census files only.
+    County shares are by 2020 population: each tract's residents are split across the ZIPs it touches by land area
+    (tracts nest in counties, so the county split is exact up to that one step). The town label is the Census
+    place covering most of the ZIP's land (2020 ZCTA-place file)."""
+    parts, how = {}, None
+    tp = _tract_pop()
+    if tp:
+        for z, t, a, ta, _ in _rel(REL_TRACT, "zcta_tract_rel2020.txt", "TRACT"):
+            if ta and t in tp:
+                parts.setdefault(z, {})[t[:5]] = parts.get(z, {}).get(t[:5], 0) + tp[t] * a / ta
+        parts = {z: cs for z, cs in parts.items() if sum(cs.values()) > 0}
+        how = "2020 Census population"
     if not parts:
-        body = M.cached(REL, "zcta_county_rel2020.txt", 3650)
-        if body:
-            for r in csv.DictReader(io.StringIO(body.decode("utf-8-sig", "replace")), delimiter="|"):
-                z, c, a = r.get("GEOID_ZCTA5_20"), r.get("GEOID_COUNTY_20"), M.num(r.get("AREALAND_PART"))
-                if z and c and a:
-                    parts.setdefault(z, {})[c] = parts.get(z, {}).get(c, 0) + a
-            how = "land area (Census 2020 ZCTA-county file)"
+        for z, c, a, _, _ in _rel(REL, "zcta_county_rel2020.txt", "COUNTY"):
+            parts.setdefault(z, {})[c] = parts.get(z, {}).get(c, 0) + a
+        how = "land area (Census 2020 ZCTA-county file)"
+    city = {}
+    try:
+        best = {}
+        for z, pl, a, _, nm in _rel(REL_PLACE, "zcta_place_rel2020.txt", "PLACE"):
+            if a > best.get(z, (0,))[0]:
+                best[z] = (a, pl, nm)
+        for z, (a, pl, nm) in best.items():
+            city[z] = (re.sub(r" (CDP|city|town|village|borough|municipality|city and borough)$", "", nm), M.FIPS_TO_ABBR.get(pl[:2], ""))
+    except Exception as e:  # noqa: BLE001
+        M.log(f"ZIPs: ZCTA-place file failed ({e}); ZIP labels use the county")
     out = {}
     for z, cs in parts.items():
         tot = sum(cs.values()) or 1
         order = sorted(cs, key=lambda c: -cs[c])
         out[z] = {"county": order[0], "share": round(cs[order[0]] / tot * 100), "how": how, "city": city.get(z),
                   "others": [(c, round(cs[c] / tot * 100)) for c in order[1:] if cs[c] / tot >= 0.01]}
-    M.log(f"ZIPs: main county for {len(out):,} ZIPs, by {how}")
+    M.log(f"ZIPs: main county for {len(out):,} ZIPs, by {how}; town label for {len(city):,}")
     return out
 
 

@@ -941,7 +941,7 @@ def build_towns(acs, cpi, cm, pr, places, built_ids, rank_pool, peers, pop_vinta
     return done
 
 
-def build_zips(acs, cpi, built_ids, county_to_cbsa, county_names, rank_pool, peers):
+def build_zips(acs, cpi, built_ids, county_to_cbsa, county_names, rank_pool, peers, cbp=None):
     """A page for every ZIP (ZCTA) with ZIP_MIN_POP+ residents: Census survey figures and Zillow by ZIP, opened next
     to its main county and metro. Returns {zip id: population}."""
     zc = Z.zip_county()
@@ -958,6 +958,12 @@ def build_zips(acs, cpi, built_ids, county_to_cbsa, county_names, rank_pool, pee
         M.log("ZIPs: no ACS 5-year ZIP data; ZIP pages skipped")
         return {}
     zz = Z.ZipZillow()
+    if cbp is not None:
+        try:
+            cbp.load_zips()
+        except Exception as e:  # noqa: BLE001
+            M.log(f"ZIPs: ZIP Business Patterns failed: {e}")
+            cbp = None
     done = {}
     for z, rec in data.items():
         pa = acs.clean(rec.get("B01003_001E")) or 0
@@ -990,6 +996,11 @@ def build_zips(acs, cpi, built_ids, county_to_cbsa, county_names, rank_pool, pee
             zz.metrics(z, add, g, S._series_metrics, S.ZILLOW_PAGE)
         except Exception as e:  # noqa: BLE001
             M.log(f"{label}: Zillow ZIP failed: {e}")
+        if cbp is not None:
+            try:
+                cbp.metrics(g, add, pa / 1000)
+            except Exception as e:  # noqa: BLE001
+                M.log(f"{label}: ZIP Business Patterns failed: {e}")
         seen = {r["metric"]: r for r in records}
         parents = [f"county-{county}"] + ([f"cbsa-{county_to_cbsa[county]}"] if county in county_to_cbsa and
                                           f"cbsa-{county_to_cbsa[county]}" in built_ids else [])
@@ -1218,7 +1229,7 @@ def main():
 
     print("Building ZIP pages...", flush=True)
     try:
-        zip_pages = build_zips(acs, cpi, known, county_to_cbsa, county_names, rank_pool, peers)
+        zip_pages = build_zips(acs, cpi, known, county_to_cbsa, county_names, rank_pool, peers, more.get("CBP"))
     except Exception as e:  # noqa: BLE001  ZIP pages are extra
         M.log(f"ZIPs: failed ({e}); ZIP pages skipped")
         zip_pages = {}

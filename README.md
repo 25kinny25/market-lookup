@@ -73,7 +73,9 @@ data.gov and is refreshed weekly. Each lease is placed in a county using its cit
 - **Peers**: the same kind of place within 2x the population and with a similar office-job share, from the same state
   first, then the same Census division, then the US; each pick lists its reason.
 - **ZIP pages**: ACS 5-year and Zillow figures by ZIP (ZIPs with 1,000+ residents), opened next to the main county
-  (HUD-USPS crosswalk, by residential addresses) and its metro.
+  (largest share of 2020 Census residents, from Census tract populations and the 2020 ZCTA relationship files) and its
+  metro. ZIP Business Patterns (establishments by industry, 5-year change) are by USPS ZIP code, which can differ
+  slightly from the Census ZIP area.
 - **Places that aren't Census towns** (e.g. Hunt Valley, MD) come from the USGS names file; a search for one points
   to the nearest ZIP and town by straight-line distance.
 - **Screener**: a minimum base per property type (office-using jobs for office), and growth rates from small bases
