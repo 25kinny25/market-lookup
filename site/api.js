@@ -145,7 +145,7 @@ window.DataAPI = (function () {
       const want = (k) => { const [n, st] = k.split("|"); return words(n).join(" ") === name && (!state || st === state); };
       return Object.entries(shard).filter(([k]) => want(k)).slice(0, 5).map(([k, r]) => {
         const [n, st] = k.split("|");
-        return { name: n.replace(/\b\w/g, (c) => c.toUpperCase()) + ", " + st.toUpperCase(), zip: r[0], county: r[1], countyName: nameOf(r[1]), town: r[2], townName: r[3], miles: r[4] };
+        return { name: n.replace(/\b\w/g, (c) => c.toUpperCase()) + ", " + st.toUpperCase(), zip: r[0], county: r[1], countyName: nameOf(r[1]), town: r[2], townName: r[3], miles: r[4], zips: r[5] || [r[0]], curated: !!r[6] };
       });
     },
     screen(st) { return getJSON(st ? `${CONFIG.base}/screen/${st}.json` : `${CONFIG.base}/screen/index.json`); },

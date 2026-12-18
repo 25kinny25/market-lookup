@@ -203,6 +203,28 @@ class Grid:
         return None, None
 
 
+# Common unofficial area names that brokers search for, with the ZIP(s) that cover them. These override the
+# nearest-centroid guess, which can pick a neighbouring ZIP (Hunt Valley's nearest ZIP centre is 21093, but Hunt
+# Valley itself is in 21030). name|st: (ZIPs, county GEOID, closest Census town GEOID, its name)
+CURATED = {
+    "hunt valley|md": (["21030", "21031"], "24005", "2418250", "Cockeysville CDP"),
+    "harbor east|md": (["21202"], "24510", "2404000", "Baltimore city"),
+    "inner harbor|md": (["21202"], "24510", "2404000", "Baltimore city"),
+    "fells point|md": (["21231"], "24510", "2404000", "Baltimore city"),
+    "canton|md": (["21224"], "24510", "2404000", "Baltimore city"),
+    "federal hill|md": (["21230"], "24510", "2404000", "Baltimore city"),
+    "mount vernon|md": (["21201", "21202"], "24510", "2404000", "Baltimore city"),
+    "north hills|nc": (["27609"], "37183", "3755000", "Raleigh city"),
+    "brier creek|nc": (["27617"], "37183", "3755000", "Raleigh city"),
+    "ballantyne|nc": (["28277"], "37119", "3712000", "Charlotte city"),
+    "southpark|nc": (["28211"], "37119", "3712000", "Charlotte city"),
+    "buckhead|ga": (["30305", "30326", "30327"], "13121", "1304000", "Atlanta city"),
+    "crystal city|va": (["22202"], "51013", "5103000", "Arlington CDP"),
+    "rosslyn|va": (["22209"], "51013", "5103000", "Arlington CDP"),
+    "ballston|va": (["22203", "22201"], "51013", "5103000", "Arlington CDP"),
+}
+
+
 def aliases(place_names, zip_ids, town_ids, out_dir):
     """data/alias/<letter>.json: {"hunt valley|md": [zip, county id, nearest town id, town name, miles]} for USGS
     populated places that are not Census towns. place_names: set of 'name|st' already searchable."""
@@ -247,6 +269,13 @@ def aliases(place_names, zip_ids, town_ids, out_dir):
                     continue
                 shard[key] = rec
                 n += 1
+    for key, (zs, county, town, tname) in CURATED.items():  # [zip, county, town, town name, miles, all ZIPs, curated]
+        zs = [z for z in zs if z in zip_ids]
+        if not zs or key in place_names:
+            continue
+        letter = re.sub(r"[^a-z]", "", key)[:1] or "_"
+        shards.setdefault(letter, {})[key] = [zs[0], f"county-{county}", f"place-{town}" if f"place-{town}" in town_ids else "",
+                                              tname if f"place-{town}" in town_ids else "", None, zs, 1]
     out_dir.mkdir(parents=True, exist_ok=True)
     for letter in "abcdefghijklmnopqrstuvwxyz_":  # every letter has a file, so a lookup never hits a missing page
         shards.setdefault(letter, {})

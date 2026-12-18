@@ -101,7 +101,7 @@
   // why a cell is empty: the source failed for this place, the source was down for the whole build, or it isn't published
   function missing(k, doc) {
     const step = (meta.metrics[k] || {}).step || "";
-    if (doc.suppressed && doc.suppressed[k]) return { cls: "supp", text: "Not reliable", title: doc.suppressed[k] + ". Shown blank instead of a misleading number." };
+    if (doc.suppressed && doc.suppressed[k]) return { cls: "supp", text: /incomplete reporting/.test(doc.suppressed[k]) ? "Not reliable (incomplete reporting)" : "Not reliable", title: doc.suppressed[k] + ". Shown blank instead of a misleading number." };
     const f = doc.failed || {};
     const hit = Object.keys(f).find((s) => step && s.includes(step));
     if (hit) return { cls: "fail", text: "Source failed", title: `${step} failed for this place in the last refresh: ${f[hit]}` };
@@ -181,17 +181,27 @@
     Industrial: ["industrial_jobs_g5", "job_g1|job_g1_annual", "pop_g5|pop_g5_acs", "lfpr"],
     Multifamily: ["zori_g1|al_rent_g1|fmr_g1", "rental_vacancy|al_vacancy", "hh_g5", "permits_per_new_hh"],
   };
+  // ZIPs: their own figures first (Census survey, ZIP Business Patterns, Zillow), so ZIPs in one county can differ;
+  // county figures fill in only where nothing is published by ZIP, and the verdict says so
+  const VERDICT_ZIP = {
+    Overview: ["pop_g5_acs", "inc_g5_real", "cbp_estabs_g5", "hh_g5"],
+    Office: ["cbp_office_estabs_g5", "cbp_estabs_g5", "ba_share", "office_jobs_g5"],
+    "Medical office": ["cbp_med_estabs_g5", "age65_g5", "pop_g5_acs", "health_jobs_g5"],
+    Retail: ["pop_g5_acs", "inc_g5_real", "hh_g5", "cbp_retail_estabs_g5"],
+    Industrial: ["cbp_ind_estabs_g5", "lfpr", "pop_g5_acs", "industrial_jobs_g5"],
+    Multifamily: ["zori_g1", "rental_vacancy", "hh_g5", "rent_g5_real"],
+  };
   const LENS_BETTER = { age65_share: 1, permits_per_new_hh: -1, age65_g5: 1 }; // what helps this property type, where the general rule is neutral
   const SCORES = [
     { name: "Demand", inputs: ["pop_g5|pop_g5_acs", "job_g1|job_g1_annual", "inc_g5_real|pcpi_g5_real", "net_mig_per1k", "hh_g5"], dir: {},
-      words: ["Strong", "Average", "Weak"], tip: "Population, job, income, migration and household growth" },
+      words: ["Strong", "Average", "Weak"], hint: "Strong = people, jobs and income growing", tip: "Population, job, income, migration and household growth" },
     { name: "Supply", inputs: ["permits_per1k", "permits_per_new_hh", "rental_vacancy|al_vacancy"], dir: { permits_per1k: -1, permits_per_new_hh: -1, rental_vacancy: -1, al_vacancy: -1 },
-      words: ["Tight", "Balanced", "Loose"], tip: "New housing permitted per resident and per new household, and rental vacancy (less new supply and lower vacancy score higher)" },
+      words: ["Tight", "Balanced", "Loose"], hint: "Tight = little new supply, good for owners", tip: "New housing permitted per resident and per new household, and rental vacancy (less new supply and lower vacancy score higher)" },
     { name: "Pricing", inputs: ["zori_g1|al_rent_g1|fmr_g1", "rent_g5_real", "zhvi_g1|hpi_g1"], dir: { zhvi_g1: 1, hpi_g1: 1 },
-      words: ["Strong", "Steady", "Soft"], tip: "Rent growth (last year and 5 years after inflation) and home value growth" },
+      words: ["Strong", "Steady", "Soft"], hint: "Strong = rents and values rising", tip: "Rent growth (last year and 5 years after inflation) and home value growth" },
     { name: "Risk", inputs: ["unemp", "unemp_chg", "top_lq", "fed_jobs_share", "nri_eal_rate", "cmbs_dlq"],
       dir: { unemp: -1, unemp_chg: -1, top_lq: -1, fed_jobs_share: -1, nri_eal_rate: -1, cmbs_dlq: -1 },
-      words: ["Lower risk", "Moderate risk", "Higher risk"], tip: "Unemployment and its change, reliance on one industry, federal job share, natural hazard losses and CMBS delinquency (lower scores higher)" },
+      words: ["Lower risk", "Moderate risk", "Higher risk"], hint: "Lower risk = steadier jobs and economy", tip: "Unemployment and its change, reliance on one industry, federal job share, natural hazard losses and CMBS delinquency (lower scores higher)" },
   ];
   const dirFor = (k, extra) => (extra && extra[k] != null ? extra[k] : LENS_BETTER[k] ?? (meta.metrics[k] || {}).better ?? 0);
   // value of k for a place, else from the next column that has it (towns borrow county figures); returns [value, from, period, doc]
@@ -218,7 +228,7 @@
         p = j === "good" ? 67 : j === "bad" ? 33 : 50; how = j === "good" ? "better than the US" : j === "bad" ? "weaker than the US" : "in line with the US";
       }
       if (p == null) return null;
-      return { k, v: v.value, p, how, from: x === d ? "" : short(x), period: v.period };
+      return { k, v: v.value, p, how, from: x === d ? "" : short(x), peer: x.peer, period: v.period };
     }
     return null;
   }
@@ -234,13 +244,24 @@
   }
   const band = (s) => (s == null ? "na" : s >= 60 ? "good" : s >= 40 ? "mid" : "weak");
   const labelOf = (k) => meta.metrics[k].label.replace(/ \(.*?\)/g, "");
+  // lower-case a label for use mid-sentence, but keep acronyms (CMBS, HUD, ACS) and proper nouns as written
+  const lcLabel = (k) => labelOf(k).replace(/^([A-Z])([a-z])/, (_, a, b) => a.toLowerCase() + b);
   function verdict(d, lensName, backups) {
-    const r = scoreSet(d, VERDICT[lensName] || VERDICT.Overview, backups);
-    const peers = PEER_WORD[d.peer] || "similar places";
+    const set = (d.level === "zcta" && VERDICT_ZIP[lensName]) || VERDICT[lensName] || VERDICT.Overview;
+    const r = scoreSet(d, set, backups);
+    const borrowed = r.got.filter((x) => x.from);
+    const allBorrowed = r.got.length && borrowed.length === r.got.length;
+    // percentiles are among the places each figure comes from: county figures are ranked among counties
+    const peers = PEER_WORD[allBorrowed ? borrowed[0].peer : d.peer] || "similar places";
+    const mixed = borrowed.length && !allBorrowed;
     const word = r.score == null ? "not enough data for a read"
+      : mixed ? (r.score >= 60 ? "above average" : r.score >= 40 ? "about average" : "below average")
       : r.score >= 60 ? `stronger than most ${peers}` : r.score >= 40 ? `around the middle of ${peers}` : `weaker than most ${peers}`;
-    const ins = r.got.map((x) => `${labelOf(x.k).replace(/^./, (c) => c.toLowerCase())} ${fmt(x.k, x.v)}${x.from ? " (" + x.from + ")" : ""}, ${x.how}`);
-    return { text: `${lensName === "Overview" ? "Overall" : lensName}: ${word}${r.score != null ? ` (score ${Math.round(r.score)} of 100)` : ""}.`, inputs: ins,
+    const srcs = [...new Set(borrowed.map((x) => x.from))].join(" and ");
+    const basis = !borrowed.length ? "" : allBorrowed ? `; based on ${srcs} figures, as none of these inputs is published for this ${d.level === "zcta" ? "ZIP" : "town"}`
+      : `; ${borrowed.length} of ${r.got.length} inputs use ${srcs} figures`;
+    const ins = r.got.map((x) => `${lcLabel(x.k)} ${fmt(x.k, x.v)}${x.from ? " (" + x.from + ")" : ""}, ${x.how}`);
+    return { text: `${lensName === "Overview" ? "Overall" : lensName}: ${word}${r.score != null ? ` (score ${Math.round(r.score)} of 100${basis})` : ""}.`, inputs: ins,
       miss: r.miss.filter((k) => meta.metrics[k]).map(labelOf), score: r.score };
   }
   function flags(d, backups) {
@@ -250,7 +271,10 @@
     if (fs != null && ufs && fs >= 2 * ufs) out.push(["risk", `High federal job share: ${fs.toFixed(1)}% of jobs${ffrom ? " (" + ffrom + ")" : ""}, ${(fs / ufs).toFixed(1)}x the US. Not scored as good or bad, but a risk if federal hiring or leasing is cut.`]);
     const cs = d.metrics.college_share ? d.metrics.college_share.value : null;
     if (cs != null && cs >= 10) out.push(["college", `College town: college and graduate students are ${cs.toFixed(0)}% of residents (Census ACS). Students lower measured household income and raise renter share and household counts, so read those figures with care.`]);
-    const sup = Object.keys(d.suppressed || {});
+    const allSup = Object.keys(d.suppressed || {}).filter((k) => meta.metrics[k]);
+    const crimeSup = allSup.filter((k) => k.startsWith("crime_"));
+    if (crimeSup.length) out.push(["supp", `FBI crime figures are marked "Not reliable (incomplete reporting)": too few local police agencies reported a full year to the FBI.`]);
+    const sup = allSup.filter((k) => !k.startsWith("crime_"));
     if (sup.length) out.push(["supp", `BLS hides some industry figures here to protect single employers: ${sup.filter((k) => meta.metrics[k]).map(labelOf).join("; ")} ${sup.length > 1 ? "are" : "is"} marked "Not reliable" instead of showing a misleading number.`]);
     return out;
   }
@@ -276,7 +300,7 @@
     const risk = scoreSet(d, SCORES[3].inputs, backups, SCORES[3].dir);
     if (risk.score != null) {
       const worst = risk.got.slice().sort((a, b) => a.p - b.p)[0];
-      out.push(`Risk: ${SCORES[3].words[risk.score >= 60 ? 0 : risk.score >= 40 ? 1 : 2].toLowerCase()} (score ${Math.round(risk.score)} of 100); the weakest risk input is ${labelOf(worst.k).toLowerCase()} at ${fmt(worst.k, worst.v)}${worst.from ? " (" + worst.from + ")" : ""}.`);
+      out.push(`Risk: ${SCORES[3].words[risk.score >= 60 ? 0 : risk.score >= 40 ? 1 : 2].toLowerCase()} (score ${Math.round(risk.score)} of 100); the weakest risk input is ${lcLabel(worst.k)} at ${fmt(worst.k, worst.v)}${worst.from ? " (" + worst.from + ")" : ""}.`);
     }
     return out.slice(0, 4);
   }
@@ -291,7 +315,9 @@
         el("span", { class: "s-name", text: S.name }),
         el("span", { class: "s-word", text: word }),
         el("span", { class: "s-num", text: r.score == null ? "—" : `${Math.round(r.score)} / 100` }),
-        el("span", { class: "s-n", text: `${r.got.length} of ${S.inputs.length} inputs` }));
+        el("span", { class: "s-hint", text: S.hint }),
+        el("span", { class: "s-n", text: `${r.got.length} of ${S.inputs.length} inputs` + (r.miss.filter((k) => meta.metrics[k]).length
+          ? `; missing: ${r.miss.filter((k) => meta.metrics[k]).map(labelOf).join("; ")}` : "") }));
     }));
   }
   function renderTakeaways() {
@@ -340,24 +366,35 @@
         list.replaceChildren(el("li", { class: "none", text: `ZIP ${hits[0].name} isn't in this build: the Census publishes ZIP figures only for residential ZIPs, and pages are built for ZIPs with 1,000+ residents. Try the town or county name.` }));
         active = -1; list.hidden = false; return;
       }
-      if (!hits.length) { // not a town, county or metro: say where it is, if the USGS names file knows it
-        const al = await DataAPI.alias(text).catch(() => []);
-        if (al.length) {
-          list.replaceChildren(...al.map((a) => {
-            const li = el("li", { class: "alias" }, el("span", { class: "tag", text: "Not a town" }),
-              el("span", { class: "nm", text: `${a.name} isn't a Census town.${a.countyName ? ` It's in ${a.countyName}.` : ""} The nearest ZIP is ${a.zip}${a.townName ? `, and the nearest town is ${placeName(a.townName)} (${a.miles} mi away)` : ""}.` }));
-            const bz = el("button", { type: "button", class: "add", text: `Open ZIP ${a.zip}` });
-            bz.addEventListener("mousedown", (ev) => { ev.preventDefault(); ev.stopPropagation(); DataAPI.search(a.zip).then((h) => h[0] && h[0].go && pick(h[0], false)); });
-            li.append(bz);
-            if (a.town) {
-              const bt = el("button", { type: "button", class: "add", text: `Open ${placeName(a.townName)}` });
-              bt.addEventListener("mousedown", (ev) => { ev.preventDefault(); ev.stopPropagation(); pick({ type: "place", name: a.townName, go: [a.town, a.county] }, false); });
-              li.append(bt);
-            }
-            return li;
-          }));
-          active = -1; list.hidden = false; return;
+      // an area that isn't a Census town (Hunt Valley, MD): say which ZIP, town and county it's in, ahead of any
+      // look-alike names elsewhere (Hunting Valley, OH)
+      const al = await DataAPI.alias(text).catch(() => []);
+      const aliasItems = al.map((a) => {
+        const zl = a.zips.join(" and ");
+        const where = a.curated ? `ZIP ${zl} cover${a.zips.length > 1 ? "" : "s"} it${a.townName ? `, and the closest Census town is ${placeName(a.townName)}` : ""}`
+          : `The nearest ZIP is ${a.zip}${a.townName ? `, and the nearest town is ${placeName(a.townName)} (${a.miles} mi away)` : ""}`;
+        const li = el("li", { class: "alias" }, el("span", { class: "tag", text: "Not a town" }),
+          el("span", { class: "nm", text: `${a.name} isn't a Census town.${a.countyName ? ` It's in ${a.countyName}.` : ""} ${where}.` }));
+        for (const z of a.zips.slice(0, 2)) {
+          const bz = el("button", { type: "button", class: "add", text: `Open ZIP ${z}` });
+          bz.addEventListener("mousedown", (ev) => { ev.preventDefault(); ev.stopPropagation(); DataAPI.search(z).then((h) => h[0] && h[0].go && pick(h[0], false)); });
+          li.append(bz);
         }
+        if (a.town) {
+          const bt = el("button", { type: "button", class: "add", text: `Open ${placeName(a.townName)}` });
+          bt.addEventListener("mousedown", (ev) => { ev.preventDefault(); ev.stopPropagation(); pick({ type: "place", name: a.townName, go: [a.town, a.county] }, false); });
+          li.append(bt);
+        }
+        if (a.countyName) {
+          const bc = el("button", { type: "button", class: "add", text: `Open ${a.countyName.replace(/, [A-Z]{2}$/, "")}` });
+          bc.addEventListener("mousedown", (ev) => { ev.preventDefault(); ev.stopPropagation(); DataAPI.search(a.countyName).then((h) => { const c = h.find((x) => x.id === a.county); if (c) pick(c, false); }); });
+          li.append(bc);
+        }
+        return li;
+      });
+      if (aliasItems.length) { // keep only look-alikes in the same state as the area named
+        const sts = new Set(al.map((a) => a.name.slice(-2)));
+        hits = hits.filter((h) => sts.has((h.name.match(/, ([A-Z]{2})\b/) || [])[1]));
       }
       list.replaceChildren(...hits.map((h, i) => {
         const tag = { place: "Town", county: "County", micro: "Micro area", metro: "Metro", zip: "ZIP" }[h.type] || "Area";
@@ -371,7 +408,8 @@
         li.addEventListener("mousedown", (ev) => { ev.preventDefault(); pick(h, false); });
         return li;
       }));
-      if (!hits.length) list.replaceChildren(el("li", { class: "none", text: "No match. Try \"Town, ST\", a 5-digit ZIP, a county or a metro name." }));
+      if (aliasItems.length) list.prepend(...aliasItems);
+      else if (!hits.length) list.replaceChildren(el("li", { class: "none", text: "No match. Try \"Town, ST\", a 5-digit ZIP, a county or a metro name." }));
       active = -1;
       list.hidden = false;
     }, 120);
@@ -1155,11 +1193,13 @@
   const SC_LEVEL_WORD = { place: "towns", county: "counties", cbsa: "metros", micro: "micro areas" };
   // size of the market for each property type: minimum-base filter, shrinkage weight and the size column
   const SIZE = {
-    Office: { k: "office_jobs_k", word: "office-using jobs", opts: [0, 1, 2, 5, 10, 25], def: 2 },
-    "Medical office": { k: "pop_k", word: "residents", opts: [0, 10, 25, 50, 100], def: 25 },
-    Retail: { k: "pop_k", word: "residents", opts: [0, 10, 25, 50, 100], def: 25 },
-    Industrial: { k: "jobs_k", word: "jobs", opts: [0, 5, 10, 25, 50], def: 10 },
-    Multifamily: { k: "households_k", word: "households", opts: [0, 5, 10, 25, 50], def: 10 },
+    // small: under this (thousands), a row is flagged "small market, lower confidence": a few openings or closings
+    // move its growth rates a lot
+    Office: { k: "office_jobs_k", word: "office-using jobs", opts: [0, 1, 2, 5, 10, 25], def: 2, small: 5 },
+    "Medical office": { k: "pop_k", word: "residents", opts: [0, 10, 25, 50, 100], def: 25, small: 50 },
+    Retail: { k: "pop_k", word: "residents", opts: [0, 10, 25, 50, 100], def: 25, small: 50 },
+    Industrial: { k: "jobs_k", word: "jobs", opts: [0, 5, 10, 25, 50], def: 10, small: 25 },
+    Multifamily: { k: "households_k", word: "households", opts: [0, 5, 10, 25, 50], def: 10, small: 20 },
   };
   // towns have no job counts, so every town is sized by population; counties and metros by the type's own measure
   const sizeOf = (r, sz) => (r.l === "place" ? r.m.pop_k ?? null : r.m[sz.k] != null ? r.m[sz.k] : null);
@@ -1258,7 +1298,8 @@
         open.addEventListener("click", () => openIds(x.r.go));
         return el("tr", {},
           el("td", { class: "num", "data-label": "Rank", text: rank.get(x) == null ? "—" : String(rank.get(x)) }),
-          el("th", { scope: "row", text: x.r.n.replace(/ (metro|micro) area$/i, "").replace(/, [A-Z]{2}$/, "") }),
+          el("th", { scope: "row" }, x.r.n.replace(/ (metro|micro) area$/i, "").replace(/, [A-Z]{2}$/, ""),
+            x.size != null && x.size < sz.small ? el("span", { class: "smallmkt", title: `Under ${sz.small},000 ${sz.word}: a few openings or closings move the growth rates a lot`, text: "small market, lower confidence" }) : ""),
           el("td", { class: "num", "data-label": "Population", text: x.r.m.pop_k != null ? fmt("pop_k", x.r.m.pop_k) : "—" }),
           sz.k !== "pop_k" ? el("td", { class: "num", "data-label": sz.word, text: x.size != null ? (x.size >= 1000 ? (x.size / 1000).toFixed(2) + "M" : x.size.toFixed(1) + "K") : "—" }) : null,
           el("td", { class: "num fit", "data-label": "Fit", title: `Based on ${x.n} of ${keys.length} measures` },

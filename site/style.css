@@ -261,6 +261,8 @@ tr.subhead th { background: var(--bg); color: var(--muted); font-size: 11.5px; f
 .score.good .s-word { color: var(--up); }
 .score.weak .s-word { color: var(--down); }
 .score .s-num, .score .s-n { font-size: 12px; color: var(--muted); }
+.score .s-hint { font-size: 11.5px; color: var(--muted); font-style: italic; line-height: 1.3; }
+.score .s-n { line-height: 1.3; }
 ul.flags { list-style: none; padding: 0 !important; margin: 4px 0 8px !important; }
 li.flag { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; padding: 6px 10px; margin: 4px 0; font-size: 13.5px; }
 li.flag.risk::before { content: "Risk flag · "; font-weight: 650; }
@@ -321,3 +323,4 @@ th.sortable.on button { color: var(--accent); }
   #one table.one-t .num { text-align: right; white-space: nowrap; }
   #one ul { padding-left: 16px; margin: 0; }
 }
+.smallmkt { display: block; font-size: 11px; font-weight: 400; color: var(--muted); font-style: italic; }
