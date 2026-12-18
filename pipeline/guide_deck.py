@@ -208,10 +208,6 @@ GUIDE = {
     "prop_ind_psf": ("Median industrial sale price per square foot, latest 24 months (MD).", "A pricing reference for industrial deals."),
     "prop_built_pre1980": ("Share of commercial and industrial buildings built before 1980.", "Older stock: obsolescence, or repositioning opportunities."),
     "prop_built_2000": ("Share built in 2000 or later.", "Newer stock that competes on quality."),
-    # HUD-USPS
-    "bus_vac_rate": ("Share of business addresses where no mail has been collected for 90+ days (HUD-USPS).", "The closest free, nationwide proxy for commercial vacancy. Lower is better."),
-    "bus_vac_chg": ("Change in that vacant share vs a year earlier, in points.", "Rising means more empty business space."),
-    "bus_addr": ("Business addresses the Postal Service delivers to.", "Size of the business address base behind the vacancy share."),
 }
 
 # the figures to learn first, in order; any missing from this build are skipped
@@ -227,7 +223,6 @@ KEY_METRICS = [
     ("top_lq", "Does it lean on one industry?"),
     ("fed_jobs_share", "How exposed is it to federal cuts?"),
     ("cmbs_dlq", "Is the existing stock in distress?"),
-    ("bus_vac_rate", "How much business space is empty?"),
 ]
 
 # what each property-type lens is for, and what to look for (an unknown lens gets a generic line)
@@ -286,7 +281,6 @@ CADENCE = {
     "FEMA": ("FEMA National Risk Index", "Updated every year or two", "Slow-moving"),
     "CMBS": ("SEC EDGAR CMBS loan filings", "Monthly, per loan", "About 1 month"),
     "property records": ("MD, NJ and DC tax rolls", "Updated by each state", "Weeks to months"),
-    "HUD-USPS": ("HUD-USPS vacant addresses", "Quarterly", "One quarter, once the files are added"),
 }
 
 # --------------------------------------------------------------------------- reading the site's own files
@@ -336,7 +330,7 @@ def read_app_rules(app_js):
 def meta_from_code():
     """When no build is at hand: the same sections, lenses and metrics national.py would write."""
     import national as N  # noqa: E402
-    M, X, C, HU, PR = N.M, N.X, N.C, N.HU, N.PR
+    M, X, C, PR = N.M, N.X, N.C, N.PR
     sections = [(n, list(k)) for n, k in N.SECTIONS]
     N.S.register()  # Zillow, Redfin, Apartment List (their metrics sit in the sections above)
     X.register()
@@ -344,7 +338,7 @@ def meta_from_code():
         keys.extend(k for k in X.SECTION_ADDS.get(sec, []) if k not in keys)
     better = dict(N.BETTER)
     better.update(X.BETTER)
-    for mod in (C, HU, PR):
+    for mod in (C, PR):
         mod.register()
         at = next(i for i, (n, _) in enumerate(sections) if n.startswith("Federal"))
         sections.insert(at, (mod.SECTION[0], list(mod.SECTION[1])))
@@ -999,18 +993,16 @@ def build(meta, page, app, examples, out):
             d.bullets(s, 7.45, 2.35, W - LM - 7.7, 3.5, ["Property name (links to the SEC filing), city, type, largest tenant",
                                                          "Loan balance, occupancy, debt coverage", "Payment status"], size=14)
 
-    # ---------------- property records and vacancy proxy, when this build has them
-    special = [n for n, _ in sections if "property records" in n.lower() or "HUD-USPS" in n]
+    # ---------------- property records, when this build has them
+    special = [n for n, _ in sections if "property records" in n.lower()]
     if special:
-        s = d.content("Property records and the vacancy proxy", kicker="Special sections",
+        s = d.content("Property records (MD, NJ, DC)", kicker="Special sections",
                       notes="Property records are available for Maryland, New Jersey and DC.")
         items = []
         if any("property records" in n.lower() for n in special):
             items += [[("Tax-roll records (MD, NJ, DC): ", {"bold": True}), ("counts and size of the commercial stock, age, sales volume and, in MD, price per square foot by type.", {})],
                       [("Largest sales table: ", {"bold": True}), ("the biggest recorded sales of the last 24 months; a multi-parcel sale is shown once.", {})],
                       [("Price per square foot by year: ", {"bold": True}), ("Maryland, buildings of 2,000+ sq ft, at least 3 sales a year. Older years undercount buildings that resold.", {})]]
-        if any("HUD-USPS" in n for n in special):
-            items += [[("Business-address vacancy (HUD-USPS): ", {"bold": True}), ("share of business addresses with no mail collected for 90+ days, the closest free proxy for commercial vacancy. Counties and metros only.", {})]]
         d.bullets(s, LM, 1.7, W - 2 * LM, 4.8, items, size=16, gap=12)
 
     # ================= PART: comparing and sharing

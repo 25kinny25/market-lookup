@@ -40,7 +40,6 @@ import market_sources as S  # noqa: E402  (Zillow, Redfin, Apartment List)
 import more_sources as X  # noqa: E402  (BDS, CBP, QWI, IRS, USAspending, FEMA)
 import cmbs as C  # noqa: E402  (securitized commercial loans from SEC EDGAR)
 import parcels as PR  # noqa: E402  (MD, NJ and DC tax rolls)
-import hud_usps as HU  # noqa: E402  (business address vacancy, hand-downloaded)
 import zips as Z  # noqa: E402  (ZIP pages and the "not a Census town" name lookup)
 
 SITE = HERE.parent / "site"
@@ -106,8 +105,8 @@ BLIND_SPOTS = [  # what free data can't tell you, and where to get it. {county},
     {"item": "Office use and return-to-office (badge swipes, foot traffic)",
      "where": "{kastle}"},
     {"item": "Business-address vacancy by census tract (the closest free proxy for commercial vacancy)",
-     "where": "HUD-USPS vacancy data, free with a HUD USER account. The tool shows it for counties and metros once the "
-              "quarterly tract files are added (see the README); it isn't published for towns"},
+     "where": "HUD-USPS vacancy data (requires HUD USER registration; available only to government agencies and "
+              "nonprofits) or broker vacancy reports"},
     {"item": "Loan performance and distress: occupancy, NOI, DSCR and watchlists on securitized loans",
      "where": "Securitized (CMBS) loans are included above from SEC EDGAR. Bank, life-company and agency loans aren't "
               "public; Trepp and MSCI cover more (paid), including servicer watchlists"},
@@ -118,7 +117,7 @@ BLIND_SPOTS = [  # what free data can't tell you, and where to get it. {county},
 
 def step_of(source):
     """Which build step produces a metric, from its source name (matches the step names in main)."""
-    for key, step in (("HUD-USPS", "HUD-USPS"), ("Population Estimates", "population"), ("ACS", "ACS"), ("QCEW", "QCEW"), ("Current Employment", "BLS"),
+    for key, step in (("Population Estimates", "population"), ("ACS", "ACS"), ("QCEW", "QCEW"), ("Current Employment", "BLS"),
                       ("Unemployment", "BLS"), ("Consumer Price", "BLS"), ("Building Permits", "permits"), ("HUD", "HUD"),
                       ("BEA Regional (", "BEA"), ("GDP by county", "BEA"), ("via FRED", "FRED"), ("Zillow", "Zillow"),
                       ("Redfin", "Redfin"), ("Apartment List", "Apartment List"), ("GSA", "GSA"),
@@ -1111,15 +1110,6 @@ def main():
         LENSES["Office"]["sections"].insert(1, C.SECTION[0])
         LENSES["Retail"]["key"] += ["cmbs_retail_occ"]
 
-    hu = HU.HudUsps()
-    # the section is always listed, so the page can say "not loaded yet" until the HUD files are added
-    HU.register()
-    SECTIONS.insert(next(i for i, (n, _) in enumerate(SECTIONS) if n.startswith("Federal")), (HU.SECTION[0], list(HU.SECTION[1])))
-    BETTER.update(HU.BETTER)
-    if hu.q:
-        LENSES["Office"]["key"].insert(1, "bus_vac_rate")
-        LENSES["Retail"]["key"].insert(1, "bus_vac_rate")
-        LENSES["Office"]["sections"].insert(1, HU.SECTION[0])
 
     print("Reading MD, NJ and DC property tax rolls...", flush=True)
     try:
@@ -1169,7 +1159,6 @@ def main():
                          ("BEA", lambda: M.bea_metrics(g, add)),
                          ("Zillow, Redfin and Apartment List", lambda: company and company(g, add)),
                          ("CMBS", lambda: cm and cm.props and holder.__setitem__("cmbs", cm.metrics(g, add))),
-                         ("HUD-USPS", lambda: hu.q and hu.metrics(g, add)),
                          ("property records", lambda: pr and pr.recs and holder.__setitem__("sales", pr.metrics(g, add))),
                          ("more", lambda: X.metrics(more, g, add, next((r["value"] for r in records
                                                                       if r["metric"] == "pop_k"), None))),
@@ -1303,10 +1292,8 @@ def main():
             "metrics": {k: {"label": v[0], "unit": v[1], "source": v[2], "page": v[3], "step": step_of(v[2]),
                             "better": BETTER.get(k, 0)} for k, v in M.METRICS.items()},
             "sections": SECTIONS, "blind_spots": BLIND_SPOTS, "lenses": LENSES,
-            "hud_usps_loaded": bool(getattr(hu, "q", None)),
             "down": sorted(({step_of(v[2]) for v in M.METRICS.values()} - steps_with_data - {""}
-                   - (set() if company else {"Zillow", "Redfin", "Apartment List", "GSA"})
-                   - (set() if getattr(hu, "q", None) else {"HUD-USPS"}))  # not loaded yet is its own state, not "down"
+                   - (set() if company else {"Zillow", "Redfin", "Apartment List", "GSA"}))
                    | ({step_of(M.METRICS[k][2]) for k in ("unemp", "job_g1")} - {""}
                       if getattr(M.bls_series, "stats", {}).get("missing") else set())),
             "notes": [n for n in M.LOG if not any(c.label in n for c in geos)][-200:]}

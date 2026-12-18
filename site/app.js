@@ -102,7 +102,6 @@
   function missing(k, doc) {
     const step = (meta.metrics[k] || {}).step || "";
     if (doc.suppressed && doc.suppressed[k]) return { cls: "supp", text: "Not reliable", title: doc.suppressed[k] + ". Shown blank instead of a misleading number." };
-    if (step === "HUD-USPS" && meta.hud_usps_loaded === false) return { cls: "notyet", text: "Not loaded yet", title: "HUD-USPS business address vacancy needs the quarterly tract files from HUD USER (free account). Once they are added to pipeline/hud_usps/, the next weekly refresh picks them up automatically." };
     const f = doc.failed || {};
     const hit = Object.keys(f).find((s) => step && s.includes(step));
     if (hit) return { cls: "fail", text: "Source failed", title: `${step} failed for this place in the last refresh: ${f[hit]}` };
@@ -512,7 +511,7 @@
     health_jobs_g5: "Healthcare jobs", health_jobs_g1: "Healthcare jobs", health_jobs_g10: "Healthcare jobs", retail_jobs_g5: "Retail jobs",
     industrial_jobs_g5: "Industrial jobs", leisure_jobs_g5: "Leisure and hospitality jobs", estabs_g5: "Private establishments",
     permits_units: "Housing units permitted", permits_g5: "Housing units permitted", permits_g1: "Housing units permitted",
-    bus_vac_rate: "Business address vacancy", bus_vac_chg: "Business address vacancy", al_rent_g1: "zori", unemp: "Unemployment rate", unemp_chg: "Unemployment rate", zori: "zori", zori_g1: "zori", zhvi: "zhvi", zhvi_g1: "zhvi",
+    al_rent_g1: "zori", unemp: "Unemployment rate", unemp_chg: "Unemployment rate", zori: "zori", zori_g1: "zori", zhvi: "zhvi", zhvi_g1: "zhvi",
     fmr_2br: "HUD Fair Market Rent", fmr_g1: "HUD Fair Market Rent", pcpi: "Per-capita personal income", pcpi_g5_real: "Per-capita personal income",
     hpi_g1: "House price index", hpi_cagr5: "House price index", list_price: "Median listing price", gdp_cagr5: "Real GDP", rf_price: "median sale price" };
   // trend caption: the years the line covers; when the line stops before the figure's own period, say so
@@ -691,7 +690,7 @@
     });
     sections.forEach(([[section, keys], si]) => {
       const present = keys.filter((k) => meta.metrics[k] && (cols.some((c) => c.metrics[k] && c.metrics[k].value != null)
-        || columns.some((c) => ["fail", "supp", "notyet"].includes(missing(k, c).cls))) && passFilter(k, cols));
+        || columns.some((c) => ["fail", "supp"].includes(missing(k, c).cls))) && passFilter(k, cols));
       const filtering = dataFilter.text || dataFilter.mode !== "all";
       if (!present.length) return;
       const id = "s" + si;

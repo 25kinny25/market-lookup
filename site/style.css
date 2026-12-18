@@ -278,7 +278,6 @@ p.also { margin: 4px 0; }
 
 /* cells that aren't numbers */
 td.blank.supp { color: var(--down); font-size: 12px; font-style: italic; cursor: help; }
-td.blank.notyet { color: var(--muted); font-size: 12px; font-style: italic; cursor: help; }
 td.asof.lag { color: var(--down); }
 .rk.why { color: var(--muted); font-style: italic; }
 #suggest li.alias { flex-wrap: wrap; cursor: default; }
