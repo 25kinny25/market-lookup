@@ -75,10 +75,10 @@ You don't need to change anything else on the site.
 ## Company data and its terms
 
 Zillow Research, the Redfin Data Center and Apartment List publish free national files
-(`pipeline/market_sources.py`). Only Zillow is on by default ("free for public use", attribution required).
-Redfin's data is for non-commercial use with attribution, and Apartment List's site terms allow personal,
-non-commercial use only with no data licence, so both are off until someone signs off that this use fits. The
-repository variable `COMPANY_SOURCES` controls them: empty or `on` = Zillow only; `off` = none; `all`; or a list such
+(`pipeline/market_sources.py`). Zillow ("free for public use", attribution required) and Redfin (non-commercial use
+with attribution; the site owner signed off on Dec 18, 2026 that this use fits) are on by default. Apartment List's
+site terms allow personal, non-commercial use only with no data licence, so it stays off until someone gets
+permission. The repository variable `COMPANY_SOURCES` controls them: empty or `on` = Zillow and Redfin; `off` = none; `all`; or a list such
 as `zillow,redfin`. Realtor.com figures come through FRED and are cited as Realtor.com, as FRED's terms ask.
 
 GSA's lease inventory (federal government leases, with square footage and expiry dates) comes from

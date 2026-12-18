@@ -410,7 +410,7 @@
    "cadence": "monthly",
    "licence": "\"Non-commercial purposes only, with attribution to Redfin\"",
    "redistribution": "non-commercial only",
-   "gate": "COMPANY_SOURCES: OFF by default; needs sign-off that this use is non-commercial",
+   "gate": "COMPANY_SOURCES: on by default (site owner signed off Dec 18 2026 that this use fits Redfin's non-commercial terms)",
    "hosts": [
     "redfin-public-data.s3.us-west-2.amazonaws.com"
    ]

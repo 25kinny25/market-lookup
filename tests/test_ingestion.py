@@ -156,6 +156,6 @@ def test_manifest_is_complete():
 def test_company_feeds_off_by_default(monkeypatch):
     import market_sources as S
     monkeypatch.delenv("COMPANY_SOURCES", raising=False)
-    assert S.enabled_set() == {"zillow"}
+    assert S.enabled_set() == {"zillow", "redfin"}
     monkeypatch.setenv("COMPANY_SOURCES", "off")
     assert S.enabled_set() == set()
