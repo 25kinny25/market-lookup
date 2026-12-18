@@ -40,6 +40,7 @@ import market_sources as S  # noqa: E402  (Zillow, Redfin, Apartment List)
 import more_sources as X  # noqa: E402  (BDS, CBP, QWI, IRS, USAspending, FEMA)
 import cmbs as C  # noqa: E402  (securitized commercial loans from SEC EDGAR)
 import parcels as PR  # noqa: E402  (MD, NJ and DC tax rolls)
+import crime as CR  # noqa: E402
 import zips as Z  # noqa: E402  (ZIP pages and the "not a Census town" name lookup)
 
 SITE = HERE.parent / "site"
@@ -61,7 +62,8 @@ SECTIONS = [  # how the website groups the metrics: demand, supply, pricing, ris
                                         "rf_price", "rf_price_g1", "rf_sold_g1", "rf_dom", "rf_supply", "rf_sale_to_list",
                                         "rf_inventory_g1", "list_price", "list_price_g1", "inventory_g1", "home_value"]),
     ("Cost of living", ["rpp_all", "rpp_housing"]),
-    ("Risk", ["unemp", "unemp_chg", "top_lq", "fed_jobs_share", "fed_lq", "job_g1_prior", "job_accel", "pop_accel"]),
+    ("Risk", ["unemp", "unemp_chg", "top_lq", "fed_jobs_share", "fed_lq", "job_g1_prior", "job_accel", "pop_accel",
+              "crime_violent_rate", "crime_violent_g5", "crime_property_rate", "crime_property_g5"]),
     ("Federal government leases (GSA)", ["fed_leases", "fed_lease_ksf", "fed_lease_exp24_ksf", "fed_lease_exp24_share"]),
     ("Rates and inflation (US)", ["mortgage30", "mortgage30_chg", "treasury10", "cpi_g1"]),
 ]
@@ -120,7 +122,7 @@ def step_of(source):
     for key, step in (("Population Estimates", "population"), ("ACS", "ACS"), ("QCEW", "QCEW"), ("Current Employment", "BLS"),
                       ("Unemployment", "BLS"), ("Consumer Price", "BLS"), ("Building Permits", "permits"), ("HUD", "HUD"),
                       ("BEA Regional (", "BEA"), ("GDP by county", "BEA"), ("via FRED", "FRED"), ("Zillow", "Zillow"),
-                      ("Redfin", "Redfin"), ("Apartment List", "Apartment List"), ("GSA", "GSA"),
+                      ("Redfin", "Redfin"), ("Apartment List", "Apartment List"), ("GSA", "GSA"), ("FBI Crime", "FBI"),
                       ("Business Dynamics", "BDS"), ("County Business Patterns", "CBP"), ("Workforce Indicators", "QWI"),
                       ("IRS SOI", "IRS"), ("USAspending", "USAspending"), ("FEMA", "FEMA"), ("SEC EDGAR", "CMBS"), ("State tax rolls", "property records")):
         if key in source:
@@ -1106,6 +1108,17 @@ def main():
         for lens in LENSES.values():
             lens["key"] = [k for k in lens["key"] if k not in gone]
 
+    CR.register()
+    BETTER.update(CR.BETTER)
+    try:
+        pv = f"POPESTIMATE{pop.vintage}"
+        cr = CR.CrimeData({g.code: g.label for g in geos if g.level == "county"},
+                          {r["STATE"].zfill(2) + r["COUNTY"].zfill(3): M.num(r.get(pv)) for r in pop.county_rows
+                           if r.get("SUMLEV") == "050"})
+    except Exception as e:  # noqa: BLE001
+        M.log(f"Crime: failed to load ({e})")
+        cr = None
+
     print("Reading CMBS loan filings from SEC EDGAR...", flush=True)
     try:
         cm = C.CMBS(pop.county_rows)
@@ -1170,6 +1183,7 @@ def main():
                          ("BEA", lambda: M.bea_metrics(g, add)),
                          ("Zillow, Redfin and Apartment List", lambda: company and company(g, add)),
                          ("CMBS", lambda: cm and cm.props and holder.__setitem__("cmbs", cm.metrics(g, add))),
+                         ("FBI", lambda: cr and cr.metrics(g, add)),
                          ("property records", lambda: pr and pr.recs and holder.__setitem__("sales", pr.metrics(g, add))),
                          ("more", lambda: X.metrics(more, g, add, next((r["value"] for r in records
                                                                       if r["metric"] == "pop_k"), None))),
@@ -1304,7 +1318,8 @@ def main():
                             "better": BETTER.get(k, 0)} for k, v in M.METRICS.items()},
             "sections": SECTIONS, "blind_spots": BLIND_SPOTS, "lenses": LENSES,
             "down": sorted(({step_of(v[2]) for v in M.METRICS.values()} - steps_with_data - {""}
-                   - (set() if company else {"Zillow", "Redfin", "Apartment List", "GSA"}))
+                   - (set() if company else {"Zillow", "Redfin", "Apartment List", "GSA"})
+                   - (set() if cr and cr.last else {"FBI"}))  # crime file not pulled yet: its own state, not "down"
                    | ({step_of(M.METRICS[k][2]) for k in ("unemp", "job_g1")} - {""}
                       if getattr(M.bls_series, "stats", {}).get("missing") else set())),
             "notes": [n for n in M.LOG if not any(c.label in n for c in geos)][-200:]}

@@ -1,0 +1,52 @@
+name: Pull FBI crime data
+
+# Calls the FBI Crime Data Explorer API with the api.data.gov key (secret DATA_GOV_API_KEY) and saves the result as
+# crime_agencies.json on the crime-data branch. The weekly site build reads that file; the key never reaches the
+# site. About 19,000 agencies x 2 requests: a run stops after its time budget and the next one carries on from the
+# cache, so the first full pull can take a few runs. After that each run re-uses the cache and asks only for what's new.
+on:
+  schedule:
+    - cron: "0 3 * * *"        # daily, 3:00 UTC; a run with nothing new to ask takes a minute
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: crime
+  cancel-in-progress: false
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r pipeline/requirements.txt
+      - name: Restore the crime request cache
+        uses: actions/cache/restore@v5
+        with:
+          path: pipeline/crime_cache
+          key: crime-cache-${{ github.run_id }}
+          restore-keys: crime-cache-
+      - name: Pull agencies and their monthly counts
+        env:
+          DATA_GOV_API_KEY: ${{ secrets.DATA_GOV_API_KEY }}
+        run: cd pipeline && python crime.py crime_cache 300
+      - name: Save the crime request cache
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: pipeline/crime_cache
+          key: crime-cache-${{ github.run_id }}
+      - name: Publish crime_agencies.json to the crime-data branch (the site build reads it from there)
+        run: |
+          test -s pipeline/crime_agencies.json || exit 0
+          grep -q "API_KEY" pipeline/crime_agencies.json && { echo "key-like text in output; not publishing"; exit 1; }
+          cp pipeline/crime_agencies.json /tmp/crime_agencies.json
+          git config user.name "crime-pull" && git config user.email "crime-pull@users.noreply.github.com"
+          git checkout --orphan crime-data && git rm -rfq . && cp /tmp/crime_agencies.json crime_agencies.json
+          git add crime_agencies.json && git commit -qm "FBI crime pull" && git push -fq origin crime-data

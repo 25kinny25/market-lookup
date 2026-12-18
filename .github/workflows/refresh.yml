@@ -46,6 +46,11 @@ jobs:
           key: pull-cache-${{ github.run_id }}
           restore-keys: pull-cache-
 
+      - name: Get the latest FBI crime pull (made by the crime workflow; no key needed here)
+        continue-on-error: true
+        run: |
+          git fetch --depth=1 origin crime-data && git show FETCH_HEAD:crime_agencies.json > pipeline/crime_agencies.json || rm -f pipeline/crime_agencies.json
+
       - name: Pull all sources and build the site data
         env:
           CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY }}

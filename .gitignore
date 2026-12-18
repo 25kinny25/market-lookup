@@ -6,3 +6,5 @@ site/data/
 __pycache__/
 *.pyc
 site/guide/
+pipeline/crime_cache/
+pipeline/crime_agencies.json
