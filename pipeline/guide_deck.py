@@ -672,17 +672,12 @@ def build(meta, page, app, examples, out):
                f"What every section and figure means, which ones matter most for commercial real estate, and how to "
                f"read them.\n{SITE_URL}",
                kicker="User guide",
-               notes="This deck is rebuilt automatically every time the site's data is refreshed, from the site's own "
-                     "metric list, so the sections and definitions always match what's on the page. "
-                     f"This copy: {built_txt}.")
+               notes=f"Built automatically from the site's data. This copy: {built_txt}.")
     d.text(s, LM + 0.2, 6.55, 10, 0.4, f"{len(M)} figures in {len(sections)} sections · {built_txt}", size=13, color=ICE)
 
     # ---------------- what it is
     s = d.content("A one-page first look at any US market", kicker="Start here",
-                  notes="Frame it for Mike: this is a screening tool. It answers 'is the demand there and which way is "
-                        "it moving', fast and for free, with every number linked to its public source. It does not "
-                        "replace broker reports or CoStar for rents, vacancy and comps: the last part of the deck covers "
-                        "what it can't see.")
+                  notes="A free, quick way to screen a market, with a source for every number. It doesn't replace broker reports or CoStar.")
     what = page["what"] or [("Demand", ""), ("Supply", ""), ("Pricing", ""), ("Risk", "")]
     cw = (W - 2 * LM - 0.3 * (len(what) - 1)) / max(1, len(what))
     for i, (h, body) in enumerate(what):
@@ -697,9 +692,7 @@ def build(meta, page, app, examples, out):
     # ---------------- four steps
     steps = page["steps"] or [("Search", "a town, county or metro.")]
     s = d.content("Four steps: search, read, focus, compare", kicker="Start here",
-                  notes="Walk through it live on Towson: type Towson, read the takeaways, click Office, then add "
-                        "another market with + Compare. The link in the address bar keeps every choice, so you can "
-                        "send Mike exactly what you're looking at.")
+                  notes="Search a place, read the takeaways, pick a property type, and add places to compare. The link saves your view.")
     n = len(steps)
     cw = (W - 2 * LM - 0.3 * (n - 1)) / max(1, n)
     for i, (h, body) in enumerate(steps):
@@ -722,11 +715,7 @@ def build(meta, page, app, examples, out):
 
     # ---------------- geography
     s = d.content("Town, county or metro: what each level can show", kicker="Start here",
-                  notes="This is the single most common point of confusion. Jobs, unemployment, wages and permits are "
-                        "only published for counties and metros, so a town page always shows its county and metro "
-                        "beside it, and the key-number cards borrow county figures and say so in brackets. Ranks are "
-                        "within the same kind of place: a county is ranked against all US counties, a metro against "
-                        "all metros.")
+                  notes="Jobs and wages are only published for counties and metros, so town pages show their county and metro alongside.")
     counts = {}
     for doc in ex:
         counts[doc["level"]] = len([k for k, v in doc.get("metrics", {}).items() if v.get("value") is not None])
@@ -759,7 +748,7 @@ def build(meta, page, app, examples, out):
 
     # ---------------- page anatomy
     s = d.content("What's on a result page, top to bottom", kicker="Start here",
-                  notes="Give Mike the map of the page before any numbers. The order on the page is the order to read it in.")
+                  notes="The layout of the page, from top to bottom.")
     parts = [
         ("Header", "Place chips (remove with ×), '+ Add a location', related county and metro buttons, and the tools: show sources, compare to peers, copy link, CSV, print."),
         ("Takeaways", "A verdict for the chosen property type and a few plain sentences, written by fixed rules from the figures below."),
@@ -780,9 +769,7 @@ def build(meta, page, app, examples, out):
 
     # ---------------- reading a cell
     s = d.content("Reading a figure: color, vs US, rank and 'As of'",
-                  notes="These rules come straight from the page's 'How to read the numbers' panel, so they update "
-                        "when that panel changes. The two things to stress: blue/orange is always from a landlord's "
-                        "demand point of view, and rank 1 is always the best, even for unemployment where lower is better.")
+                  notes="How to read the colors and ranks. Blue is better for demand, orange is weaker, and rank 1 is best.")
     about = page["about"]
     y = 1.65
     left_w = 7.6
@@ -824,9 +811,7 @@ def build(meta, page, app, examples, out):
 
     # ---------------- which way is better
     s = d.content("Which way is 'better': the direction behind colors and ranks",
-                  notes="Every figure has a direction set in the code. Higher-is-better and lower-is-better figures "
-                        "are colored and ranked. 'Depends' figures (prices, rents, sizes, supply, industry mix) are "
-                        "context: a high rent is good for an owner and bad for a tenant, so the page doesn't judge it.")
+                  notes="Which figures count as better or worse, and which are just context.")
     groups = {1: [], -1: [], 0: []}
     for k, m in M.items():
         if k in sec_of:
@@ -869,27 +854,19 @@ def build(meta, page, app, examples, out):
     pages = [rows[i:i + per_page] for i in range(0, len(rows), per_page)]
     for pi, chunk in enumerate(pages):
         s = d.content("Periods and lags: every figure has its own 'As of'" + (" (cont.)" if pi else ""),
-                      notes="Government data lags. Annual Census and QCEW job counts are usually 9 to 18 months old; "
-                            "monthly jobs, unemployment and rents are 1 to 3 months old. So a page mixes periods: always "
-                            "read the 'As of' column before comparing two figures. The right-hand column is what this "
-                            "build actually has for the Baltimore metro. The lags are typical, not guaranteed."
-                            " When a page mixes 1-year and 5-year Census survey figures, every column switches to the "
-                            "5-year figure so the comparison is fair.")
+                      notes="Each figure has its own date. Check the As of column before comparing two figures.")
         tbl_rows = [[(r[0], {"bold": True}), r[1], r[2], r[3]] for r in chunk]
         d.table(s, LM, 1.6, W - 2 * LM, [3.4, 3.2, 3.0, 2.4], ["Source", "How often", "Typical lag", "Latest here (Baltimore metro)"],
                 tbl_rows, size=12, row_h=0.44)
 
     # ---------------- takeaways and verdict
     s = d.content("Takeaways and the verdict: fixed rules, not advice",
-                  notes="The verdict line counts how many of four inputs beat the US: two or more better and none weaker "
-                        "reads 'stronger demand than the US', and so on. For rates, 'better' needs more than half a point. "
-                        "The inputs are printed next to the verdict, so you can always see why it says what it says. "
-                        "It is a screen, not a recommendation.")
+                  notes="Each input is ranked against similar places, and the verdict is the average. It is a screen, not a recommendation.")
     d.bullets(s, LM, 1.7, 5.4, 4.8, [
-        "The verdict counts how many of its inputs beat the US (by more than 0.5 points for rates)",
-        "2+ better and none weaker: 'stronger demand than the US'; the reverse: 'weaker'; anything else: 'mixed'",
-        "Fewer than two inputs available: 'not enough data for a read'",
-        "Each input is printed beside the verdict, with its value and the US value",
+        "Each input is ranked against similar places (0 to 100); the verdict is their average",
+        "60 or more: 'stronger than most'; 40 to 60: 'around the middle'; under 40: 'weaker than most'",
+        "Fewer than two inputs available: 'not enough data for a read'; missing inputs are listed",
+        "Each input is printed beside the verdict, with its value and rank",
         "The sentences below it only restate figures on the page; nothing is added",
     ], size=15, gap=8)
     vd = app["verdict"]
@@ -910,9 +887,7 @@ def build(meta, page, app, examples, out):
     for pi in range(0, len(keys), 6):
         chunk = keys[pi:pi + 6]
         s = d.content("Key figures for a CRE screen" + (f" ({pi // 6 + 1} of {math.ceil(len(keys) / 6)})" if len(keys) > 6 else ""),
-                      notes="Start every new market with these. Read each one against the US and against its own "
-                            "trend: a figure that is weaker than the US but improving tells a different story from one "
-                            "that is strong but slowing.")
+                      notes="Start with these numbers for any new market.")
         cw = (W - 2 * LM - 0.6) / 3
         ch = 2.38
         for i, (k, q) in enumerate(chunk):
@@ -927,8 +902,7 @@ def build(meta, page, app, examples, out):
     # ================= PART: property-type lenses
     d.divider("Property-type lenses", "Pick Office, Medical office, Retail, Industrial or Multifamily to bring the figures that matter for it to the front.")
     s = d.content("What each lens leads with",
-                  notes="The lens changes three things: the key-number cards, the verdict's inputs, and the order of the "
-                        "sections. Everything else stays on the page. Your choice is remembered and kept in the link.")
+                  notes="The property type changes the key numbers, the verdict inputs and the order of the sections.")
     trows = []
     for ln, spec in lenses.items():
         labs = [re.sub(r" \(.*?\)", "", M[k]["label"]) for k in spec.get("key", []) if has(k)][:4]
@@ -938,8 +912,7 @@ def build(meta, page, app, examples, out):
     for ln, spec in lenses.items():
         lead, look = LENS_NOTES.get(ln, (f"The {ln.lower()} lens leads with the figures below.", []))
         s = d.content(f"{ln}: what to look for", kicker="Property-type lenses",
-                      notes=f"{lead} The key numbers on the right come from the site's own lens settings for {ln}, in "
-                            "the order the page shows them.")
+                      notes=f"{lead}")
         d.text(s, LM, 1.6, 6.0, 0.8, lead, size=17, bold=True, color=NAVY)
         if look:
             d.bullets(s, LM, 2.55, 6.0, 4.0, look, size=15, gap=8)
@@ -991,8 +964,7 @@ def build(meta, page, app, examples, out):
         for pi, pg in enumerate(pages):
             title = sec + (f" ({pi + 1} of {len(pages)})" if len(pages) > 1 else "")
             s = d.content(title, kicker="Every section, every figure",
-                          notes=f"Section '{sec}': {len(ks)} figures. On a lens other than Overview, this section may move "
-                                "up or down the page, but its contents are the same.")
+                          notes=f"Section '{sec}': {len(ks)} figures.")
             t = d.table(s, LM, 1.55, W - 2 * LM, colw, ["Figure", "What it is and how to read it", "Better", "Source"],
                         [r for r, _ in pg], size=11, row_h=0.3)
             for i, (_, h_) in enumerate(pg):
@@ -1001,11 +973,7 @@ def build(meta, page, app, examples, out):
     # ---------------- CMBS
     if any(n.startswith("Securitized") for n, _ in sections):
         s = d.content("The CMBS section: loan performance on real buildings", kicker="Special sections",
-                      notes="CMBS is the only free view of how actual commercial buildings are performing: occupancy, "
-                            "income cover and whether the loan is being paid. It covers only loans sold into CMBS, which "
-                            "is a minority of commercial debt, and skews to larger properties. Percentages are hidden "
-                            "where there are fewer than 5 loans or under $25 million, because one loan would swing them; "
-                            "the loans are still listed.")
+                      notes="CMBS shows how actual commercial loans and buildings are performing. It only covers loans sold into CMBS.")
         d.bullets(s, LM, 1.7, 6.2, 4.6, [
             [("Delinquent share: ", {"bold": True}), ("balance 30+ days late or past maturity. Lower is better; high can also flag buying opportunities.", {})],
             [("Debt coverage (DSCR): ", {"bold": True}), ("property income ÷ loan payment. Under 1.0x, the building doesn't cover its debt.", {})],
@@ -1035,10 +1003,7 @@ def build(meta, page, app, examples, out):
     special = [n for n, _ in sections if "property records" in n.lower() or "HUD-USPS" in n]
     if special:
         s = d.content("Property records and the vacancy proxy", kicker="Special sections",
-                      notes="Property records come from the Maryland, New Jersey and DC tax rolls, so they only appear "
-                            "for places in those states. Building size and price per square foot are on Maryland's roll "
-                            "only. The HUD-USPS vacancy proxy appears once the quarterly tract files are added to the "
-                            "repository; it isn't published for towns.")
+                      notes="Property records are available for Maryland, New Jersey and DC.")
         items = []
         if any("property records" in n.lower() for n in special):
             items += [[("Tax-roll records (MD, NJ, DC): ", {"bold": True}), ("counts and size of the commercial stock, age, sales volume and, in MD, price per square foot by type.", {})],
@@ -1051,10 +1016,7 @@ def build(meta, page, app, examples, out):
     # ================= PART: comparing and sharing
     d.divider("Compare, share and export", "Side-by-side markets, peers, links, CSV and PDF.")
     s = d.content("Comparing markets and taking the numbers with you",
-                  notes="For Mike's markets: put Towson next to the other submarket counties, or a Carolinas county "
-                        "next to its metro and the US. 'Compare to peers' adds three places of similar size and office "
-                        "mix, preferring the same region. The CSV holds every figure with its period and source link, "
-                        "ready for Excel.")
+                  notes="Compare places side by side, add similar peers, and export everything to CSV.")
     tiles = [
         ("+ Compare", "In the search list, '+ Compare' adds a place as a new column instead of replacing the page. Remove one with ×."),
         ("Compare to peers", "Adds three similar places: closest population and office-job share, same region preferred."),
@@ -1080,9 +1042,7 @@ def build(meta, page, app, examples, out):
             names.append("US" if doc["level"] == "us" else re.split(r"[-,]", nm)[0] + " metro" if doc["level"] == "cbsa"
                          else re.sub(r" (CDP|city|town)(?=,)", "", nm).split(",")[0])
         s = d.content(f"Worked example: {names[0]}, its county and metro", kicker="Compare, share and export",
-                      notes="Read across each row: the town, then its county, metro and the US. Blue means better than "
-                            "the US for a landlord's demand case, orange weaker. A dash in the town column means the figure "
-                            "isn't published for towns: use the county. Numbers are from the latest build.")
+                      notes="An example page. Read across each row from the town to the US.")
         want = ["pop_g5", "net_mig_per1k", "med_hhi", "inc_g5_real", "job_g1", "job_g1_annual", "office_jobs_g5", "unemp",
                 "zori_g1", "permits_per_new_hh"]
         trows = []
@@ -1149,17 +1109,14 @@ def build(meta, page, app, examples, out):
     for pi in range(0, len(blind), 5):
         chunk = blind[pi:pi + 5]
         s = d.content("What this can't tell you, and where to get it" + (f" ({pi // 5 + 1} of {math.ceil(len(blind) / 5)})" if len(blind) > 5 else ""),
-                      notes="This list is the page's own 'What this can't tell you' panel. Be upfront with Mike: asking "
-                            "rents, vacancy, absorption, comps and cap rates for office, retail and industrial are not in "
-                            "free public data. The tool tells you where to look for each.")
+                      notes="What free public data can't show, and where to find it.")
         trows = [[(b["item"], {"bold": True}), b["where"]] for b in chunk]
         t = d.table(s, LM, 1.6, W - 2 * LM, [4.0, 8.1], ["Missing", "Where to get it"], trows, size=12, row_h=0.4)
         for i, b in enumerate(chunk):
             t.rows[i + 1].height = Inches(0.2 * max(est_lines(b["item"], 3.9, 12), est_lines(b["where"], 7.9, 12)) + 0.2)
 
     s = d.content("A ten-minute screen for a new market", kicker="Limits, and a way to use it",
-                  notes="A routine you can follow every time. Steps 1 to 4 take a few minutes on the site; step 5 is where "
-                        "the paid and broker sources come in for the deal-level numbers.")
+                  notes="A simple routine to follow for each new market.")
     flow = [
         ("Search", "the town or county; keep the county and metro columns beside it."),
         ("Read the verdict", "for the property type you care about, then its inputs."),
