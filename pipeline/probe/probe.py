@@ -1,31 +1,33 @@
-"""Maintenance probe: FBI Crime Data Explorer API shape and limits. Keys never printed."""
-import json, os, urllib.request
-K = os.environ.get("DATA_GOV_API_KEY", "")
-print("key set:", bool(K), "len", len(K))
-B = "https://api.usa.gov/crime/fbi/cde"
-def get(path):
-    u = B + path + ("&" if "?" in path else "?") + "API_KEY=" + K
+"""Maintenance probe: Census ZCTA geographies and ZIP Business Patterns; FBI key presence. Keys never printed."""
+import os, io, zipfile, urllib.request
+CK = os.environ.get("CENSUS_API_KEY", "")
+print("data.gov key set:", bool(os.environ.get("DATA_GOV_API_KEY")))
+def get(u, raw=False):
     try:
-        with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "market-lookup-probe/1.0"}), timeout=120) as r:
-            h = {k: v for k, v in r.headers.items() if "ratelimit" in k.lower()}
-            return r.status, h, r.read().decode("utf-8", "replace")
+        with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "market-lookup-probe/1.0"}), timeout=180) as r:
+            b = r.read(); return b if raw else b.decode("utf-8", "replace")
     except Exception as e:
-        return getattr(e, "code", 0), {}, (getattr(e, "read", lambda: b"")() or b"").decode("utf-8", "replace")[:300] + str(e).replace(K or "@@", "KEY")[:200]
-def show(tag, path, n=2500):
-    s, h, b = get(path)
-    print(f"## {tag} {path} -> {s} {h} len={len(b)}\n{b.replace(K or '@@','KEY')[:n]}\n", flush=True)
-    return b
-b = show("agencies MD", "/agency/byStateAbbr/MD", 3000)
-try:
-    d = json.loads(b); 
-    allag = [a for v in (d.values() if isinstance(d, dict) else [d]) for a in (v if isinstance(v, list) else [])]
-    print("agency count", len(allag)); print(json.dumps(allag[:2])[:1500])
-    bc = [a for a in allag if "BALTIMORE" in json.dumps(a).upper()][:6]; print(json.dumps(bc)[:2500])
-except Exception as e: print("parse", e)
-show("agency summarized violent", "/summarized/agency/MDBPD0000/violent-crime?from=01-2019&to=12-2024&type=counts", 4000)
-show("agency summarized V", "/summarized/agency/MDBPD0000/V?from=01-2019&to=12-2024", 4000)
-show("agency summarized property", "/summarized/agency/MD0030000/property-crime?from=01-2023&to=12-2024", 3000)
-show("state summarized", "/summarized/state/MD/violent-crime?from=01-2023&to=12-2023", 2000)
-show("participation agency", "/LATEST/participation/agency/MDBPD0000?from=2019&to=2024", 1500)
-show("participation state", "/participation/state/MD?from=2019&to=2024", 1500)
-show("summarized county?", "/summarized/county/24005/violent-crime?from=01-2023&to=12-2023", 1000)
+        return f"ERR {str(e).replace(CK or '@@', 'KEY')[:200]}"
+census = lambda path: get(f"https://api.census.gov/data/{path}" + (f"&key={CK}" if CK else "")).replace(CK or "@@", "KEY")
+for tag, path in [
+    ("DHC county(or part) in zcta", "2020/dec/dhc?get=P1_001N&for=county%20(or%20part):*&in=zip%20code%20tabulation%20area:21030"),
+    ("DHC zcta in state county", "2020/dec/dhc?get=P1_001N&for=zip%20code%20tabulation%20area%20(or%20part):*&in=state:24%20county:005"),
+    ("DHC zcta(or part) in state", "2020/dec/dhc?get=P1_001N&for=zip%20code%20tabulation%20area%20(or%20part):*&in=state:24"),
+    ("PL zcta", "2020/dec/pl?get=P1_001N&for=zip%20code%20tabulation%20area:21030"),
+    ("DHC geography list", "2020/dec/dhc/geography.json?"),
+    ("CBP 2023 zip", "2023/cbp?get=ESTAB,NAICS2017,NAICS2017_LABEL,EMP&for=zip%20code:21030&NAICS2017=00,44-45,52,54,62,31-33,42,48-49,53,72"),
+    ("CBP 2018 zip", "2018/cbp?get=ESTAB,NAICS2017,EMP&for=zip%20code:21030&NAICS2017=00,44-45,52,54,62"),
+    ("CBP 2023 zip all", "2023/cbp?get=ESTAB&for=zip%20code:*&NAICS2017=00"),
+    ("ZBP 2018 api", "2018/zbp?get=ESTAB&for=zipcode:21030&NAICS2017=00"),
+]:
+    b = census(path)
+    if tag == "DHC geography list":
+        import json
+        try: print("## geos", [ (f["name"], f.get("requires"), f.get("wildcard")) for f in json.loads(b)["fips"] if "zip" in f["name"]])
+        except Exception as e: print("## geos ERR", b[:300])
+        continue
+    print(f"## {tag}\n{b[:700]}\nrows: {b.count(chr(10))}\n", flush=True)
+for u in ["https://www2.census.gov/geo/docs/maps-data/data/rel2020/zcta520/tab20_zcta520_county20_natl.txt",
+          "https://www2.census.gov/geo/docs/maps-data/data/rel2020/zcta520/tab20_zcta520_place20_natl.txt"]:
+    b = get(u)
+    print("##", u, len(b)); lines = b.splitlines(); print(lines[0]); [print(l) for l in lines if "|21030|" in l or "|21204|" in l][:8]
