@@ -116,7 +116,8 @@ def _gaz(kind):
         except Exception:  # noqa: BLE001
             continue
         out = {}
-        for r in csv.DictReader(io.StringIO(text), delimiter="\t"):
+        first = text.split("\n", 1)[0]
+        for r in csv.DictReader(io.StringIO(text), delimiter="|" if "|" in first else "\t"):  # 2025 files use |, older tabs
             r = {k.strip(): (v or "").strip() for k, v in r.items() if k}
             lat, lon = M.num(r.get("INTPTLAT")), M.num(r.get("INTPTLONG"))
             if lat is not None and lon is not None:
