@@ -51,19 +51,37 @@ def register():
 
 
 # ------------------------------------------------------------------ 1. pull (crime workflow only)
+class Skip(Exception):
+    """One agency the CDE keeps failing on: recorded as missing, the pull goes on."""
+
+
+STATS = {"ok": 0, "429": 0, "err": 0, "skipped": 0}
+
+
 def _get(path, key):
+    import urllib.error
+    import urllib.request
     url = f"{CDE}{path}{'&' if '?' in path else '?'}API_KEY={key}"
-    for i in range(6):
+    last = None
+    for i in range(5):
         try:
-            status, body = M.http(url, timeout=120, tries=1)
+            with urllib.request.urlopen(urllib.request.Request(url, headers=M.UA), timeout=120) as r:
+                STATS["ok"] += 1
+                return json.loads(r.read() or b"null")
+        except urllib.error.HTTPError as e:
+            last = e.code
+            if e.code in (400, 404):
+                return None
+            if e.code == 429:  # over the hourly limit: wait for the window to roll over
+                STATS["429"] += 1
+                print(f"  429 after {STATS['ok']:,} requests; waiting", flush=True)
+                time.sleep(300)
+                continue
         except Exception as e:  # noqa: BLE001
-            status, body = getattr(e, "code", 0), None
-        if status == 200 and body:
-            return json.loads(body)
-        if status in (404, 400):
-            return None
-        time.sleep(min(600, 15 * 2 ** i))  # 429 (over the hourly limit) or a hiccup: back off and retry
-    raise RuntimeError(f"CDE {path.split('?')[0]} kept failing")
+            last = type(e).__name__
+        STATS["err"] += 1
+        time.sleep(10 * 2 ** i)
+    raise Skip(f"{path.split('?')[0]} failed ({last})")
 
 
 def _year_sums(d, name, state, first, last):
@@ -128,7 +146,11 @@ def pull(cache_dir, budget_minutes=320):
         if f.exists() and time.time() - f.stat().st_mtime < 30 * 86400:
             lst = json.loads(f.read_text())
         else:
-            d = _get(f"/agency/byStateAbbr/{st}", key) or {}
+            try:
+                d = _get(f"/agency/byStateAbbr/{st}", key) or {}
+            except Skip as e:
+                print(f"  skipped agency list {st}: {e}", flush=True)
+                continue
             lst = [a for v in (d.values() if isinstance(d, dict) else []) for a in (v if isinstance(v, list) else [])]
             f.write_text(json.dumps(lst))
         for a in lst:
@@ -145,16 +167,24 @@ def pull(cache_dir, budget_minutes=320):
                 if (time.time() - t0) / 60 > budget_minutes:
                     todo += 1
                     continue
-                d = _get(f"/summarized/agency/{ori}/{off}?from=01-{first}&to=12-{last}", key) or {}
+                try:
+                    d = _get(f"/summarized/agency/{ori}/{off}?from=01-{first}&to=12-{last}", key) or {}
+                except Skip as e:  # not cached, so the next run asks again
+                    STATS["skipped"] += 1
+                    print(f"  skipped {ori} {off}: {e}", flush=True)
+                    todo += 1
+                    continue
                 sums, pop = _year_sums(d, rec["name"], M.STATES[st][1], first, last)
                 cf.write_text(json.dumps([sums, pop]))
                 rec[c], rec["pop"] = sums, pop
                 done += 1
+                if done % 500 == 0:
+                    print(f"  {done:,} requests this run, {(time.time() - t0) / 60:.0f} min, state {st}, {STATS}", flush=True)
             agencies.append(rec)
     complete = todo == 0
     OUT.write_text(json.dumps({"first": first, "last": last, "complete": complete, "us": us,
                                "pulled": M.NOW.strftime("%Y-%m-%d"), "agencies": agencies}, separators=(",", ":")))
-    print(f"Crime {first}-{last}: {len(agencies):,} agencies, {done:,} new requests, {todo:,} left for the next run")
+    print(f"Crime {first}-{last}: {len(agencies):,} agencies, {done:,} new requests, {todo:,} left for the next run; {STATS}")
     return complete
 
 
