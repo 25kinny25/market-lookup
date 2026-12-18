@@ -513,6 +513,51 @@
   }
 
   // ---------- tables
+  // ---------- data section: subheadings inside long sections, and the filter bar
+  const has = (...ks) => (k) => ks.includes(k);
+  const pre = (...ps) => (k) => ps.some((p) => k.startsWith(p));
+  const SUBGROUPS = [
+    [/people/i, [["Population", (k) => /^pop_/.test(k)], ["Migration", (k) => /mig|^irs_/.test(k)], ["Households", pre("households", "hh_")],
+      ["Age", pre("median_age", "age65")], ["Education", pre("ba_")]]],
+    [/jobs/i, [["Total jobs", (k) => /^jobs_k$|^job_/.test(k)], ["Office-using jobs", (k) => /office|wfh/.test(k)], ["Healthcare", (k) => /health|cbp_med/.test(k)],
+      ["Retail, industrial and leisure", pre("retail_", "industrial_", "leisure_")], ["Businesses and workforce", () => true]]],
+    [/income/i, [["Household income", pre("med_hhi", "inc_")], ["Per-capita income", pre("pcpi")], ["Wages", pre("avg_pay")]]],
+    [/rents/i, [["Asking rents (Zillow, Apartment List)", pre("zori", "al_rent")], ["HUD Fair Market Rents", pre("fmr_")],
+      ["Census rents and affordability", pre("median_rent", "rent_")], ["Renters and vacancy", (k) => /renter|vacancy/.test(k)]]],
+    [/home values/i, [["Home values", pre("zhvi", "home_value")], ["Price indexes (FHFA)", pre("hpi_")], ["Sales market (Redfin)", pre("rf_")],
+      ["Listings (Realtor.com)", pre("list_price", "inventory")]]],
+    [/^risk/i, [["Labor market", (k) => /unemp|job_g1_prior|job_accel|pop_accel/.test(k)], ["Concentration and federal reliance", (k) => /lq|fed_/.test(k)],
+      ["Natural hazards", pre("nri_")]]],
+  ];
+  function groupRows(section, keys) {
+    const spec = SUBGROUPS.find(([re]) => re.test(section));
+    if (!spec || keys.length < 7) return [[null, keys]];
+    const left = new Set(keys), out = [];
+    for (const [name, test] of spec[1]) {
+      const ks = keys.filter((k) => left.has(k) && test(k));
+      ks.forEach((k) => left.delete(k));
+      if (ks.length) out.push([name, ks]);
+    }
+    if (left.size) out.push(["Other", keys.filter((k) => left.has(k))]);
+    return out;
+  }
+  const isChange = (k) => /_g\d|_chg|cagr|accel|_g$/.test(k) || /growth|change|momentum/i.test((meta.metrics[k] || {}).label || "");
+  const dataFilter = { text: "", mode: "all" };
+  const collapsed = new Set();
+  function passFilter(k, cols) {
+    const m = meta.metrics[k] || {};
+    if (dataFilter.text) {
+      const words = dataFilter.text.toLowerCase().split(/\s+/).filter(Boolean);
+      const hay = (m.label + " " + k).toLowerCase();
+      if (!words.every((w) => hay.includes(w))) return false;
+    }
+    if (dataFilter.mode === "have" && !columns.some((c) => c.metrics[k] && c.metrics[k].value != null)) return false;
+    if (dataFilter.mode === "change" && !isChange(k)) return false;
+    if (dataFilter.mode === "level" && isChange(k)) return false;
+    if (dataFilter.mode === "better" && !columns.some((c) => c.metrics[k] && c.metrics[k].value != null && us && judge(k, c.metrics[k].value, (us.metrics[k] || {}).value) === "good")) return false;
+    if (dataFilter.mode === "weaker" && !columns.some((c) => c.metrics[k] && c.metrics[k].value != null && us && judge(k, c.metrics[k].value, (us.metrics[k] || {}).value) === "bad")) return false;
+    return true;
+  }
   function renderSections() {
     const cols = [...columns, us].filter(Boolean);
     const single = columns.length === 1;
@@ -523,17 +568,21 @@
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a[1] - b[1];
     });
     sections.forEach(([[section, keys], si]) => {
-      const present = keys.filter((k) => cols.some((c) => c.metrics[k] && c.metrics[k].value != null)
-        || columns.some((c) => missing(k, c).cls === "fail"));
+      const present = keys.filter((k) => (cols.some((c) => c.metrics[k] && c.metrics[k].value != null)
+        || columns.some((c) => missing(k, c).cls === "fail")) && passFilter(k, cols));
+      const filtering = dataFilter.text || dataFilter.mode !== "all";
       if (!present.length) return;
       const id = "s" + si;
-      nav.push(el("a", { href: "#" + id, text: section.replace("Market data from ", "") }));
+      const link = el("a", { href: "#" + id, text: section.replace("Market data from ", "") });
+      link.addEventListener("click", () => { const d = document.getElementById(id); if (d) d.open = true; });
+      nav.push(link);
       const head = el("tr", {}, el("th", { text: "Measure" }),
         ...cols.map((c) => el("th", { class: "num" + (c === us ? " us" : ""), text: short(c) })),
         single ? el("th", { class: "num", text: "vs US" }) : null,
         el("th", { text: "As of" }),
         el("th", { class: "src", text: "Source" }));
-      const rows = present.map((k) => {
+      const ncol = 1 + cols.length + (single ? 1 : 0) + 2;
+      const rowFor = (k) => {
         const m = meta.metrics[k];
         const tr = el("tr", {}, el("th", { scope: "row", text: m.label }));
         for (const c of cols) {
@@ -542,7 +591,8 @@
           const miss = has ? null : missing(k, c);
           const j = has && c !== us && us ? judge(k, v.value, (us.metrics[k] || {}).value) : "";
           const dir = j ? (v.value > ((us.metrics[k] || {}).value ?? 0) ? " hi" : " lo") : "";
-          const td = el("td", { class: "num" + (c === us ? " us" : "") + (has ? "" : " blank " + miss.cls) + (j ? " " + j + dir : ""), text: has ? fmt(k, v.value) : miss.text });
+          const td = el("td", { class: "num" + (c === us ? " us" : "") + (has ? "" : " blank " + miss.cls) + (j ? " " + j : "") },
+            has ? el("span", { class: "v" + dir, text: fmt(k, v.value) }) : miss.text);
           td.title = has ? `${v.period} · ${v.source}` + (j ? (j === "good" ? " · better than the US" : " · weaker than the US") : "") : miss.title;
           if (has && v.rank && c !== us) td.append(el("span", { class: "rk", text: `${ordinal(v.rank)} of ${v.of.toLocaleString("en-US")}` }));
           tr.append(td);
@@ -559,12 +609,18 @@
           el("a", { href: (first && first.page) || m.page, target: "_blank", rel: "noopener noreferrer", text: m.source }));
         tr.append(src);
         return tr;
-      });
-      secs.push(el("section", { class: "sec", id },
-        el("h3", { text: section }),
+      };
+      const rows = groupRows(section, present).flatMap(([name, ks]) => [
+        ...(name ? [el("tr", { class: "subhead" }, el("th", { colspan: String(ncol), scope: "colgroup", text: name }))] : []),
+        ...ks.map(rowFor)]);
+      const det = el("details", { class: "sec", id }, el("summary", {}, el("h3", {}, section, el("span", { class: "count", text: ` ${present.length} measure${present.length === 1 ? "" : "s"}` }))));
+      if (!collapsed.has(section) || filtering) det.open = true;
+      det.addEventListener("toggle", () => { if (det.open) collapsed.delete(section); else collapsed.add(section); });
+      secs.push(det);
+      if (present.length) det.append(
         el("div", { class: "tablewrap" }, el("table", {},
           el("colgroup", {}, el("col", { class: "c-measure" }), ...cols.map(() => el("col", {})), single ? el("col", {}) : null, el("col", { class: "c-asof" }), el("col", { class: "c-src" })),
-          el("thead", {}, head), el("tbody", {}, ...rows)))));
+          el("thead", {}, head), el("tbody", {}, ...rows))));
     });
     // the largest securitized loans in the first location, under the CMBS section
     const lead = columns[0];
@@ -620,7 +676,9 @@
         el("p", { class: "muted small pad", text: "Market sales of buildings of 2,000+ sq ft; a year needs at least 3 sales to show, and figures from fewer than 5 sales are grayed out. The tax roll keeps each parcel's latest sale only, so older years undercount properties that have since resold." }));
     }
     $("#secnav").replaceChildren(...nav);
-    $("#sections").replaceChildren(...secs);
+    const n = secs.reduce((a, x) => a + x.querySelectorAll("tbody tr:not(.subhead)").length, 0);
+    $("#df-count").textContent = dataFilter.text || dataFilter.mode !== "all" ? `${secs.length ? n + " rows match" : "Nothing matches"}` : "";
+    $("#sections").replaceChildren(...(secs.length ? secs : [el("p", { class: "muted small pad", text: "No measures match this filter. Clear it to see everything." })]));
   }
 
   function renderNotes() {
@@ -683,6 +741,13 @@
     try { localStorage.setItem("showsrc", e.target.checked ? "1" : ""); } catch (_) {}
   });
   $("#print").addEventListener("click", () => window.print());
+  window.addEventListener("beforeprint", () => document.querySelectorAll("#sections details").forEach((d) => (d.open = true)));
+  let dfTimer = null;
+  $("#df-text").addEventListener("input", (e) => { clearTimeout(dfTimer); dfTimer = setTimeout(() => { dataFilter.text = e.target.value.trim(); renderSections(); }, 150); });
+  $("#df-mode").addEventListener("change", (e) => { dataFilter.mode = e.target.value; renderSections(); });
+  $("#df-clear").addEventListener("click", () => { dataFilter.text = ""; dataFilter.mode = "all"; $("#df-text").value = ""; $("#df-mode").value = "all"; renderSections(); });
+  $("#df-collapse").addEventListener("click", () => document.querySelectorAll("#sections details").forEach((d) => (d.open = false)));
+  $("#df-expand").addEventListener("click", () => document.querySelectorAll("#sections details").forEach((d) => (d.open = true)));
   $("#chart").addEventListener("click", () => { const b = $("#chartbox"); if (!b.hidden) { b.hidden = true; return; } drawChart(); b.scrollIntoView({ behavior: "smooth", block: "nearest" }); });
   $("#peers").addEventListener("click", () => {
     const d = columns[0];

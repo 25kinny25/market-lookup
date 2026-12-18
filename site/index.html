@@ -92,6 +92,22 @@
       <h2 class="h-key" id="key-title"></h2>
       <div class="cards" id="cards"></div>
 
+      <div class="datafilter" role="search" aria-label="Filter the data tables">
+        <input type="search" id="df-text" placeholder="Filter measures, e.g. rent, office, 65+, unemployment" aria-label="Filter measures">
+        <select id="df-mode" aria-label="Which measures to show">
+          <option value="all">All measures</option>
+          <option value="have">Only where these places have data</option>
+          <option value="better">Where a place beats the US</option>
+          <option value="weaker">Where a place trails the US</option>
+          <option value="change">Growth and change only</option>
+          <option value="level">Current levels only</option>
+        </select>
+        <button type="button" id="df-clear">Clear</button>
+        <span class="df-sp"></span>
+        <span class="muted small" id="df-count" aria-live="polite"></span>
+        <button type="button" id="df-collapse">Collapse all</button>
+        <button type="button" id="df-expand">Expand all</button>
+      </div>
       <nav class="secnav" id="secnav" aria-label="Sections"></nav>
       <div id="sections"></div>
 
