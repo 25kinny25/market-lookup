@@ -878,7 +878,7 @@
     NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania",
     RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia",
     WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming", PR: "Puerto Rico" };
-  const SC_LEVEL_WORD = { place: "towns", county: "counties", cbsa: "metros" };
+  const SC_LEVEL_WORD = { place: "towns", county: "counties", cbsa: "metros", micro: "micro areas" };
   function screenScore(rows, type) {
     const dirOf = (k) => LENS_BETTER[k] ?? (meta.metrics[k] || {}).better ?? 0;
     let keys = (meta.lenses[type] || {}).key || [];
@@ -930,7 +930,7 @@
     out.replaceChildren(el("p", { class: "muted small", text: "Loading…" }));
     let data;
     try { data = await DataAPI.screen(st); } catch (_) { out.replaceChildren(el("p", { class: "muted small", text: "No screening data for this state in this build." })); return; }
-    const rows = data.rows.filter((r) => (level === "cbsa" ? (r.l === "cbsa" || r.l === "micro") : r.l === level) && (r.m.pop_k || 0) >= min);
+    const rows = data.rows.filter((r) => r.l === level && (r.m.pop_k || 0) >= min);
     const word = SC_LEVEL_WORD[level];
     if (rows.length < 3) { out.replaceChildren(el("p", { class: "muted small", text: `Only ${rows.length} ${word} in ${STATE_NAME[st]} match. Lower the minimum population or pick another level.` })); return; }
     const { keys, scored, need, dirOf } = screenScore(rows, type);
