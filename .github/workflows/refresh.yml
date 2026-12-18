@@ -125,6 +125,8 @@ jobs:
 
   deploy:
     needs: build
+    # a quick test build (codes in 'only' or build_only.txt) is checked but never published over the full site
+    if: inputs.only == '' && github.event_name != 'push'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
