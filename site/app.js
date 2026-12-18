@@ -346,7 +346,7 @@
         if (al.length) {
           list.replaceChildren(...al.map((a) => {
             const li = el("li", { class: "alias" }, el("span", { class: "tag", text: "Not a town" }),
-              el("span", { class: "nm", text: `${a.name} isn't a Census town. It's nearest ZIP ${a.zip}${a.townName ? ` and ${placeName(a.townName)} (${a.miles} mi)` : ""}.` }));
+              el("span", { class: "nm", text: `${a.name} isn't a Census town. The nearest ZIP is ${a.zip}${a.townName ? `, and the nearest town is ${placeName(a.townName)} (${a.miles} mi away)` : ""}.` }));
             const bz = el("button", { type: "button", class: "add", text: `Open ZIP ${a.zip}` });
             bz.addEventListener("mousedown", (ev) => { ev.preventDefault(); ev.stopPropagation(); DataAPI.search(a.zip).then((h) => h[0] && h[0].go && pick(h[0], false)); });
             li.append(bz);
