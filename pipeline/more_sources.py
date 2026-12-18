@@ -36,10 +36,14 @@ METRICS = {
                        "Census County Business Patterns", "https://www.census.gov/programs-surveys/cbp.html"),
     "cbp_med_estabs_g5": ("Health practitioners' offices, 5-year change", "%", "Census County Business Patterns",
                           "https://www.census.gov/programs-surveys/cbp.html"),
-    "qwi_hire_rate": ("Hiring rate: private hires over the last 4 quarters as % of jobs (QWI)", "%",
+    "qwi_hire_rate": ("Hiring rate: private hires over the last 4 quarters as % of jobs (QWI; churn, not growth: not scored)", "%",
                       "Census Quarterly Workforce Indicators", "https://www.census.gov/data/developers/data-sets/qwi.html"),
     "qwi_office_hire_rate": ("Office-using hiring rate (finance, professional services, information) (QWI)", "%",
                              "Census Quarterly Workforce Indicators", "https://www.census.gov/data/developers/data-sets/qwi.html"),
+    "qwi_net_rate": ("Net job change at private employers, last 4 quarters, % of jobs (QWI: jobs added minus jobs cut)", "%",
+                     "Census Quarterly Workforce Indicators", "https://www.census.gov/data/developers/data-sets/qwi.html"),
+    "qwi_office_net_rate": ("Office-using net job change, last 4 quarters, % of jobs (QWI: jobs added minus jobs cut)", "%",
+                            "Census Quarterly Workforce Indicators", "https://www.census.gov/data/developers/data-sets/qwi.html"),
     "qwi_turnover": ("Quarterly job turnover rate, private jobs (QWI)", "%", "Census Quarterly Workforce Indicators",
                      "https://www.census.gov/data/developers/data-sets/qwi.html"),
     "irs_net_agi": ("Net income moving in: income of households moving in minus moving out (IRS)", "$",
@@ -60,14 +64,14 @@ METRICS = {
                      "FEMA National Risk Index", "https://hazards.fema.gov/nri/"),
 }
 RANGES = {"bds_entry_rate": (2, 25), "bds_exit_rate": (2, 25), "bds_net_rate": (-10, 10), "qwi_hire_rate": (10, 150),
-          "qwi_office_hire_rate": (5, 150), "qwi_turnover": (2, 25), "cbp_med_per10k": (0, 60), "nri_score": (0, 100),
+          "qwi_office_hire_rate": (5, 150), "qwi_turnover": (2, 25), "qwi_net_rate": (-15, 15), "qwi_office_net_rate": (-25, 25), "cbp_med_per10k": (0, 60), "nri_score": (0, 100),
           "irs_in_agi": (10000, 600000), "irs_out_agi": (10000, 600000)}
-BETTER = {"bds_entry_rate": 1, "bds_net_rate": 1, "bds_exit_rate": -1, "cbp_office_estabs_g5": 1, "cbp_med_estabs_g5": 1,
-          "qwi_hire_rate": 1, "qwi_office_hire_rate": 1, "irs_net_agi": 1, "fed_contracts_g5": 1, "nri_score": -1,
+BETTER = {"qwi_net_rate": 1, "qwi_office_net_rate": 1, "bds_entry_rate": 1, "bds_net_rate": 1, "bds_exit_rate": -1, "cbp_office_estabs_g5": 1, "cbp_med_estabs_g5": 1,
+          "irs_net_agi": 1, "fed_contracts_g5": 1, "nri_score": -1,
           "nri_eal_rate": -1}
 SECTION_ADDS = {  # section name in national.SECTIONS -> metrics to append
     "Demand: people and households": ["irs_net_agi", "irs_in_agi", "irs_out_agi"],
-    "Demand: jobs": ["qwi_hire_rate", "qwi_office_hire_rate", "qwi_turnover", "bds_entry_rate", "bds_exit_rate",
+    "Demand: jobs": ["qwi_net_rate", "qwi_office_net_rate", "qwi_hire_rate", "qwi_office_hire_rate", "qwi_turnover", "bds_entry_rate", "bds_exit_rate",
                      "bds_net_rate", "cbp_office_estabs_g5", "cbp_med_estabs", "cbp_med_per10k", "cbp_med_estabs_g5"],
     "Risk": ["nri_score", "nri_eal_rate", "fed_contracts", "fed_contracts_pc", "fed_contracts_g5"],
 }
@@ -249,7 +253,7 @@ class QWI:
         for level, geo, st in jobs:
             for y, q in quarters:
                 for group, inds in (("all", ("00",)), ("office", self.OFFICE)):
-                    params = [("get", "HirA,Emp,TurnOvrS,industry"), ("for", geo)] + ([("in", f"state:{st}")] if st else [])
+                    params = [("get", "HirA,Emp,TurnOvrS,FrmJbC,industry"), ("for", geo)] + ([("in", f"state:{st}")] if st else [])
                     params += [("time", f"{y}-Q{q}"), ("ownercode", "A05"), ("sex", "0"), ("agegrp", "A00")]
                     params += [("industry", i) for i in inds]
                     rows, _ = _census("timeseries/qwi/sa", params)
@@ -258,7 +262,7 @@ class QWI:
                         code = (r["state"] + r["county"]) if level == "county" else \
                             r[METRO_FOR.split(":")[0]] if level == "cbsa" else "00000"
                         d = self.data.setdefault((level, code, group), {"hires": 0.0, "emp": 0.0, "turn": [], "q": set(),
-                                                                        "states": set()})
+                                                                        "states": set(), "net": 0.0, "net_emp": 0.0, "net_q": set()})
                         d["states"].add(r.get("state"))
                         d["n_states"] = len(d["states"])
                         h, e = M.num(r.get("HirA")), M.num(r.get("Emp"))
@@ -266,6 +270,11 @@ class QWI:
                             d["hires"] += h
                             d["emp"] += e
                             d["q"].add((y, q))
+                        c = M.num(r.get("FrmJbC"))
+                        if c is not None and e:
+                            d["net"] += c
+                            d["net_emp"] += e
+                            d["net_q"].add((y, q))
                         t = M.num(r.get("TurnOvrS"))
                         if t is not None and group == "all":
                             d["turn"].append((t, e or 0))
@@ -293,6 +302,9 @@ class QWI:
             # annual hiring rate: hires / jobs per quarter, times 4 (robust if a state is a quarter behind)
             note = f" ({d['n_states']} of {len(ALL_STATES)} states)" if level == "us" and d["n_states"] < len(ALL_STATES) else ""
             add(key, d["hires"] / d["emp"] * 4 * 100, self.period + note, self.url)
+            # net change: jobs added minus jobs cut at private employers over the 4 quarters, as % of average jobs
+            if len(d["net_q"]) == len(d["q"]) and d["net_emp"]:
+                add(key.replace("hire_rate", "net_rate"), d["net"] / (d["net_emp"] / len(d["net_q"])) * 100, self.period + note, self.url)
             if group == "all" and d["turn"]:
                 w = sum(e for _, e in d["turn"])
                 if w:

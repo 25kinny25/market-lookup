@@ -120,8 +120,29 @@ window.DataAPI = (function () {
     preload() { if (!live) loadIndex().catch(() => {}); },
     async search(q) {
       if (live) return getJSON(`${CONFIG.base}/search?q=${encodeURIComponent(q)}`);
+      const z = q.trim().match(/^(\d{5})(-\d{4})?$/);
+      if (z) { // a ZIP code: its page, opened next to its main county and metro
+        try {
+          const d = await this.location(`zcta-${z[1]}`);
+          return [{ id: d.id, name: d.name, type: "zip", go: [d.id, ...(d.parents || [])] }];
+        } catch (_) { return [{ type: "nozip", name: z[1] }]; }
+      }
       await loadIndex();
       return rank(index, q).slice(0, 10);
+    },
+    // places that aren't Census towns (Hunt Valley, MD): where they are, from the USGS names file
+    async alias(q) {
+      const { ws, state } = parse(q);
+      const name = ws.join(" ");
+      if (!name) return [];
+      const letter = name.replace(/[^a-z]/g, "")[0] || "_";
+      let shard;
+      try { shard = await getJSON(`${CONFIG.base}/alias/${letter}.json`); } catch (_) { return []; }
+      const want = (k) => { const [n, st] = k.split("|"); return words(n).join(" ") === name && (!state || st === state); };
+      return Object.entries(shard).filter(([k]) => want(k)).slice(0, 5).map(([k, r]) => {
+        const [n, st] = k.split("|");
+        return { name: n.replace(/\b\w/g, (c) => c.toUpperCase()) + ", " + st.toUpperCase(), zip: r[0], county: r[1], town: r[2], townName: r[3], miles: r[4] };
+      });
     },
     screen(st) { return getJSON(st ? `${CONFIG.base}/screen/${st}.json` : `${CONFIG.base}/screen/index.json`); },
     async location(id) {

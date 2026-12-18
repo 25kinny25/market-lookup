@@ -250,3 +250,69 @@ tr.subhead th { background: var(--bg); color: var(--muted); font-size: 11.5px; f
 #sections td.num .v.lo::after { content: " ▼"; font-size: .7em; }
 #sections td .rk { font-size: 11px; margin-top: 1px; }
 @media print { .datafilter { display: none; } details.sec > summary h3::before { content: none; } }
+
+/* summary scores: Demand, Supply, Pricing, Risk (blue = favourable, gray = middle, orange = unfavourable; word always shown) */
+.scores { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 6px 0 10px; }
+.score { border: 1px solid var(--line); border-top: 4px solid var(--spark); border-radius: 10px; padding: 8px 10px; background: var(--surface); display: flex; flex-direction: column; gap: 1px; cursor: help; }
+.score.good { border-top-color: var(--up); }
+.score.weak { border-top-color: var(--down); }
+.score .s-name { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+.score .s-word { font-size: 16px; font-weight: 650; }
+.score.good .s-word { color: var(--up); }
+.score.weak .s-word { color: var(--down); }
+.score .s-num, .score .s-n { font-size: 12px; color: var(--muted); }
+ul.flags { list-style: none; padding: 0 !important; margin: 4px 0 8px !important; }
+li.flag { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; padding: 6px 10px; margin: 4px 0; font-size: 13.5px; }
+li.flag.risk::before { content: "Risk flag · "; font-weight: 650; }
+li.flag.college::before { content: "Read with care · "; font-weight: 650; }
+li.flag.supp::before { content: "Data note · "; font-weight: 650; }
+@media (max-width: 640px) { .scores { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* jump menu */
+.secnav .jl { font-size: 12.5px; color: var(--muted); align-self: center; margin-right: 2px; }
+.secnav a.top { margin-left: auto; }
+details.why { font-size: 13px; margin: 6px 0; }
+details.why summary { cursor: pointer; color: var(--accent); }
+details.why ul { margin: 4px 0; padding-left: 18px; }
+p.also { margin: 4px 0; }
+
+/* cells that aren't numbers */
+td.blank.supp { color: var(--down); font-size: 12px; font-style: italic; cursor: help; }
+td.blank.notyet { color: var(--muted); font-size: 12px; font-style: italic; cursor: help; }
+td.asof.lag { color: var(--down); }
+.rk.why { color: var(--muted); font-style: italic; }
+#suggest li.alias { flex-wrap: wrap; cursor: default; }
+
+/* screener sorting */
+th.sortable button { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: inherit; text-align: right; cursor: pointer; }
+th.sortable.on button { color: var(--accent); }
+
+/* phones: tables become cards (one card per measure, each place on its own line) */
+@media (max-width: 640px) {
+  #sections table, #sections tbody, #sections tr, #sections td, #sections th[scope="row"] { display: block; width: 100%; }
+  #sections colgroup, #sections thead { display: none; }
+  #sections tr { border-bottom: 1px solid var(--line); padding: 8px 4px; }
+  #sections tr.subhead { border-bottom: 0; padding-top: 12px; }
+  #sections th[scope="row"] { font-weight: 600; padding: 0 0 4px; border: 0; }
+  #sections td { display: flex; justify-content: space-between; gap: 12px; text-align: right; padding: 2px 0; border: 0; }
+  #sections td::before { content: attr(data-label); color: var(--muted); text-align: left; font-size: 12.5px; }
+  #sections td.src { display: none; }
+  body.sources #sections td.src { display: flex; }
+  #sections td .rk { display: none; }
+  .screen td, .screen th { white-space: normal; }
+}
+
+/* one-pager: only #one prints */
+.one { display: none; }
+@media print {
+  body.print-one > *:not(#one) { display: none !important; }
+  body.print-one #one { display: block !important; font-size: 11px; }
+  #one h1 { font-size: 17px; margin: 0 0 2px; }
+  #one h2 { font-size: 13px; margin: 10px 0 4px; }
+  #one .scores { grid-template-columns: repeat(4, 1fr); }
+  #one .score { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #one table.one-t { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  #one table.one-t th, #one table.one-t td { border-bottom: 1px solid #ddd; padding: 3px 4px; text-align: left; vertical-align: top; }
+  #one table.one-t .num { text-align: right; white-space: nowrap; }
+  #one ul { padding-left: 16px; margin: 0; }
+}

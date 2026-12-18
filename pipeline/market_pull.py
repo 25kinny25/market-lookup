@@ -80,6 +80,10 @@ FIPS_TO_ABBR = {v[0]: k for k, v in STATES.items()}
 METRICS = {
     "pop_k": ("Population (thousands)", "thousands", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
     "pop_g5": ("Population growth, 5 years", "%", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
+    "pop_g5_acs": ("Population change between two Census surveys about 5 years apart (ACS)", "%", "Census American Community Survey",
+                   "https://www.census.gov/programs-surveys/acs"),
+    "college_share": ("College and graduate students as a share of residents", "%", "Census ACS (B14007)",
+                      "https://data.census.gov/table?q=B14007"),
     "pop_g10": ("Population growth, 10 years", "%", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
     "net_mig_per1k": ("Net domestic migration per 1,000 residents per year", "per 1,000", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
     "intl_mig_per1k": ("Net international migration per 1,000 residents per year", "per 1,000", "Census Population Estimates", "https://www.census.gov/programs-surveys/popest.html"),
@@ -114,6 +118,7 @@ METRICS = {
     "fed_lq": ("Federal job concentration vs US (location quotient, US = 1.0)", "ratio", "BLS QCEW", "https://www.bls.gov/cew/"),
     "top_lq": ("Most concentrated industry vs US (location quotient, US = 1.0)", "ratio", "BLS QCEW", "https://www.bls.gov/cew/"),
     "office_jobs_share": ("Office-using share of private jobs", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
+    "office_jobs_k": ("Office-using jobs (size of the office tenant base)", "thousand", "BLS QCEW", "https://www.bls.gov/cew/"),
     "health_jobs_g5": ("Healthcare job growth since 2019 (private NAICS 62)", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
     "retail_jobs_g5": ("Retail trade job growth since 2019 (private NAICS 44-45)", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
     "industrial_jobs_g5": ("Industrial job growth since 2019 (manufacturing, wholesale, transportation and warehousing)", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
@@ -525,7 +530,8 @@ class ACS:
            [f"B01001_{i:03d}E" for i in list(range(20, 26)) + list(range(44, 50))]
     EXTRA = ["B01002_001E",
              "B23025_001E", "B23025_002E", "B08301_001E", "B08301_021E",
-             "B25003_001E", "B25003_003E", "B25004_002E", "B25004_003E", "B25064_001E", "B25077_001E"]
+             "B25003_001E", "B25003_003E", "B25004_002E", "B25004_003E", "B25064_001E", "B25077_001E",
+             "B14007_017E", "B14007_018E"]
     VARS = CORE + EXTRA
 
     def __init__(self):
@@ -563,6 +569,8 @@ class ACS:
             return {"for": f"county:{geo.code[2:]}", "in": f"state:{geo.code[:2]}"}
         if geo.level == "place":
             return {"for": f"place:{geo.code[2:]}", "in": f"state:{geo.code[:2]}"}
+        if geo.level == "zcta":
+            return {"for": f"zip code tabulation area:{geo.code}"}
         return {"for": "us:1"}
 
     @staticmethod
@@ -695,6 +703,7 @@ class ACS:
         self.force = keep
         add("ba_share", ba, f"{L} ({ba_src.split(',')[0]})" if ba_src else L, ba_url or u_now)
         add("median_age", f(now, "B01002_001E"), L, u_now)
+        add("college_share", ratio(now, ["B14007_017E", "B14007_018E"], "B01003_001E"), L, u_now)
         add("lfpr", ratio(now, ["B23025_002E"], "B23025_001E"), L, u_now)
         add("wfh_share", ratio(now, ["B08301_021E"], "B08301_001E"), L, u_now)
         add("renter_share", ratio(now, ["B25003_003E"], "B25003_001E"), L, u_now)
@@ -709,6 +718,10 @@ class ACS:
         geo.acs_pop = (yr, f(now, "B01003_001E"))
         if base:
             span = f"{lab(s_base, self.base)} to {lab(s_now, yr)}"
+            pop1, pop0 = f(now, "B01003_001E"), f(base, "B01003_001E")
+            # a jump over 30% between surveys usually means a redrawn boundary (places were redrawn for 2020)
+            if pop1 and pop0 and (geo.level not in ("place", "zcta") or abs(pop1 / pop0 - 1) <= 0.30):
+                add("pop_g5_acs", pct(pop1, pop0), span, u_now + " | " + u_base)
             tot0 = num(base.get("B01001_001E"))
             old0 = sum(num(base.get(f"B01001_{i:03d}E")) or 0 for i in list(range(20, 26)) + list(range(44, 50)))
             if old and old0:
@@ -914,7 +927,8 @@ def bls_metrics(geo, add, data, employment_rows):
 # look like a collapse. So each group uses the first definition with nothing hidden in either year.
 # The broad definitions come first because BLS hides them far less often, which keeps markets comparable.
 OFFICE_SETS = [("information, financial activities, professional and business services", ["1022", "1023", "1024"]),
-               ("NAICS 51-56", ["51", "52", "53", "54", "55", "56"])]
+               ("NAICS 51-56", ["51", "52", "53", "54", "55", "56"]),
+               ("financial activities and professional and business services (information excluded: BLS hides it here)", ["1023", "1024"])]
 RETAIL_SETS = [("NAICS 44-45 retail trade", ["44-45"])]
 INDUSTRIAL_SETS = [("NAICS 31-33, 42, 48-49 manufacturing, wholesale, transportation and warehousing", ["31-33", "42", "48-49"]),
                    ("manufacturing plus trade, transportation and utilities, minus retail", ["1013", "1021", "-44-45"]),
@@ -966,24 +980,99 @@ def qcew_sums(rows):
     return s
 
 
+MIN_COVER = 0.95  # share of jobs that must be disclosed in every compared year before a figure is shown
+
+
+def group_total(d, codes):
+    """Jobs in an industry group; a code starting with '-' is subtracted (e.g. a supersector minus retail)."""
+    return sum((-1 if c.startswith("-") else 1) * (d["ind"][c.lstrip("-")] or 0) for c in codes)
+
+
+def group_clean(d, codes):
+    """True when every industry in the group is published (not hidden) in this file."""
+    return bool(d and d.get("private")) and all(c.lstrip("-") in d["ind"] and c.lstrip("-") not in d["hidden"] for c in codes)
+
+
 def qcew_group(now, base, sets):
-    """Pick the first definition with no hidden industry in either year; returns (label, now, base, note).
-    A code starting with '-' is subtracted (e.g. a supersector minus retail)."""
-    def ok(d, c):
-        return d is None or (c.lstrip("-") in d["ind"] and c.lstrip("-") not in d["hidden"])
-
-    def total(d, codes):
-        return sum((-1 if c.startswith("-") else 1) * (d["ind"][c.lstrip("-")] or 0) for c in codes)
-
+    """Single-area form kept for callers that compare two files directly: first definition with nothing hidden
+    in either year, otherwise nothing (never a subset of the group). Returns (label, now, base, note)."""
     for label, codes in sets:
-        if all(ok(now, c) and ok(base, c) for c in codes):
-            return label, total(now, codes), (total(base, codes) if base else None), None
-    label, codes = sets[0]  # nothing clean: compare only industries visible in both years
-    keep = [c for c in codes if not c.startswith("-") and ok(now, c) and ok(base, c)]
-    if not keep:
-        return label, None, None, "every industry in this group is hidden"
-    return label, total(now, keep), (total(base, keep) if base else None), \
-        f"only {', '.join(keep)} visible in both years"
+        if group_clean(now, codes) and (base is None or group_clean(base, codes)):
+            return label, group_total(now, codes), (group_total(base, codes) if base else None), None
+    return sets[0][0], None, None, "suppressed"
+
+
+_SUMS = {}
+
+
+def unit_sums(area, year):
+    key = (area, year)
+    if key not in _SUMS:
+        rows, url = qcew_year(area, year)
+        _SUMS[key] = (qcew_sums(rows) if rows else None, url)
+    return _SUMS[key]
+
+
+def qcew_units(geo, area, years):
+    """Ways to measure this place in every one of `years`, each a list (one per year) of {unit: sums}, with the same
+    units in every year. A metro is tried first as its own BLS file (only when that file has industry detail and
+    today's boundary in every year), then as the sum of today's counties: the same county set in every year."""
+    out = []
+    own = []
+    for y in years:
+        d, _ = unit_sums(area, y)
+        if not d or not d.get("private"):
+            break
+        if geo.level == "cbsa" and qcew_boundary_fix(geo, area, y, d) is not d:
+            break
+        own.append({area: d})
+    if len(own) == len(years):
+        out.append(("file", own))
+    if geo.level == "cbsa" and getattr(geo, "counties", None):
+        out.append(("counties", [{c: unit_sums(c, y)[0] for c in geo.counties} for y in years]))
+    return out
+
+
+def qcew_group_units(geo, area, years, sets):
+    """One industry group across `years`, counting only cells disclosed in every year.
+    Returns dict(label, values, private, cover, dropped, n_units) where values is None when
+    less than MIN_COVER of the place's jobs can be compared (too much hidden by BLS)."""
+    best = None
+    for kind, maps in qcew_units(geo, area, years):
+        units = list(maps[0])
+        weight = {u: (maps[-1 if len(maps) > 1 else 0][u] or {}).get("total") for u in units}
+        if any(not w for w in weight.values()):  # a county file is missing: can't tell how much is left out
+            continue
+        allw = sum(weight.values())
+        for label, codes in sets:
+            ok = [u for u in units if all(group_clean(m.get(u), codes) for m in maps)]
+            cover = sum(weight[u] for u in ok) / allw if allw else 0
+            if best is None or cover > best["cover"] + 1e-9:
+                best = {"label": label, "codes": codes, "cover": cover, "ok": ok, "maps": maps,
+                        "dropped": [u for u in units if u not in ok], "n_units": len(units), "kind": kind}
+            if cover >= 0.9999:
+                break
+        if best and best["cover"] >= 0.9999:
+            break
+    if not best:
+        return None
+    if best["cover"] < MIN_COVER:
+        best["values"] = best["private"] = None
+        return best
+    best["values"] = [sum(group_total(m[u], best["codes"]) for u in best["ok"]) for m in best["maps"]]
+    best["private"] = [sum(m[u]["private"] for u in best["ok"]) for m in best["maps"]]
+    return best
+
+
+def suppressed_note(r):
+    return (f"Not reliable (suppressed data): BLS hides part of this industry group, so only {r['cover']:.0%} of jobs "
+            f"could be compared on one definition in every year (needs {MIN_COVER:.0%})")
+
+
+def dropped_note(r):
+    if not r["dropped"]:
+        return ""
+    return f"; excludes {len(r['dropped'])} of {r['n_units']} counties hidden by BLS ({1 - r['cover']:.0%} of jobs)"
 
 
 def qcew_detail_year(geo):
@@ -1096,58 +1185,63 @@ def qcew_metrics(geo, add):
         if pay and base["pay"] and c.get(pay_year) and c.get(2019):
             add("avg_pay_g5_real", pct(pay / c[pay_year], base["pay"] / c[2019]), f"2019-{pay_year}, adjusted with CPI-U", pay_url)
         geo.qcew_total = (pay_year, (qcew_sums(qcew_year(area, pay_year)[0] or [])["total"]))
-    for metric, sets in (("office_jobs_g5", OFFICE_SETS), ("health_jobs_g5", HEALTH_SETS), ("retail_jobs_g5", RETAIL_SETS),
-                         ("industrial_jobs_g5", INDUSTRIAL_SETS), ("leisure_jobs_g5", LEISURE_SETS)):
-        label, n_now, n_base, note = qcew_group(now, base, sets)
-        if note:
-            log(f"{geo.label}: QCEW {metric.split('_')[0]} jobs: {note} (BLS hides industries that would reveal one employer)")
-        if label != sets[0][0]:
-            log(f"{geo.label}: QCEW {metric.split('_')[0]} jobs use {label}, because BLS hides part of the detailed definition")
-        if base:
-            add(metric, pct(n_now, n_base), f"2019-{latest} annual, {label}" + (f"; {note}" if note else ""), urls)
-        if metric == "office_jobs_g5" and now["private"] and n_now:
-            add("office_jobs_share", n_now / now["private"] * 100, f"{latest} annual, {label}", url_now)
-    # trend lines (2019 to the newest year) for total jobs and each industry group, one consistent definition per line
+    # Industry groups. A change compares only cells BLS discloses in BOTH years (same definition, same counties);
+    # when under MIN_COVER of jobs can be compared, the figure is marked "not reliable (suppressed data)" instead.
+    geo.suppressed = getattr(geo, "suppressed", {})
+
+    def group_metric(metric, sets, years, value_fn, period_fn, url):
+        r = qcew_group_units(geo, area, years, sets)
+        if r is None:
+            return None
+        if r["values"] is None:
+            geo.suppressed[metric] = suppressed_note(r)
+            log(f"{geo.label}: QCEW {metric}: only {r['cover']:.0%} of jobs disclosed in {', '.join(map(str, years))}; marked not reliable")
+            return r
+        v = value_fn(r)
+        if v is not None:
+            add(metric, v, period_fn(r) + dropped_note(r) + ("" if r["kind"] != "counties" or geo.level != "cbsa" else "; summed from the metro's counties"), url)
+        return r
+
+    groups = (("office_jobs", OFFICE_SETS, "Office-using jobs"), ("health_jobs", HEALTH_SETS, "Healthcare jobs"),
+              ("retail_jobs", RETAIL_SETS, "Retail jobs"), ("industrial_jobs", INDUSTRIAL_SETS, "Industrial jobs"),
+              ("leisure_jobs", LEISURE_SETS, "Leisure and hospitality jobs"))
+    changes = [(2019, "g5")] + [(latest - 1, "g1"), (latest - 10, "g10")]
+    for key, sets, name in groups:
+        for y0, suffix in changes:
+            if suffix != "g5" and key not in ("office_jobs", "health_jobs"):
+                continue
+            if y0 >= latest or not qcew_year(area, y0)[0] and not getattr(geo, "counties", None):
+                continue
+            group_metric(f"{key}_{suffix}", sets, [latest, y0],
+                         lambda r: pct(r["values"][0], r["values"][1]),
+                         lambda r, y0=y0: f"{y0}-{latest} annual averages, {r['label']}", url_now)
+        if key == "office_jobs":
+            group_metric("office_jobs_share", sets, [latest], lambda r: r["values"][0] / r["private"][0] * 100,
+                         lambda r: f"{latest} annual, {r['label']}", url_now)
+            r = qcew_group_units(geo, area, [latest], sets)
+            if r and r["values"] and not r["dropped"]:  # a count needs every county, or it would understate
+                add("office_jobs_k", r["values"][0] / 1000, f"{latest} annual average, {r['label']}", url_now)
+            elif r:
+                geo.suppressed["office_jobs_k"] = suppressed_note(r) if r["values"] is None else \
+                    "Not reliable (suppressed data): BLS hides this group in part of the area, so a count would be too low"
+        # trend line 2019 to the newest year: one definition and one unit set across every year shown
+        span = [y for y in range(2019, latest + 1)]
+        r = qcew_group_units(geo, area, span, sets)
+        if r and r["values"]:
+            ts_add(geo, f"{name} (QCEW, thousands; {r['label']})", [(y, v / 1000) for y, v in zip(span, r["values"])], "BLS QCEW")
+    if geo.level == "county":
+        tl = [(y, total_in(y)[0]) for y in range(2019, tot_year + 1)]
+        ts_add(geo, "Jobs (QCEW), annual average, thousands", [(y, v / 1000) for y, v in tl if v], "BLS QCEW")
     def sums_in(year):
         rows_y, _ = qcew_year(area, year)
         d = qcew_sums(rows_y) if rows_y else None
         if (d is None or d["private"] is None) and geo.level == "cbsa" and getattr(geo, "counties", None):
             d = qcew_county_sums(geo.counties, year)
         return qcew_boundary_fix(geo, area, year, d) if d else None
-    span = list(range(2019, latest + 1))
-    per_year = {y: (now if y == latest else (base if y == 2019 else sums_in(y))) for y in span}
-    if geo.level == "county":
-        tl = [(y, total_in(y)[0]) for y in range(2019, tot_year + 1)]
-        ts_add(geo, "Jobs (QCEW), annual average, thousands", [(y, v / 1000) for y, v in tl if v], "BLS QCEW")
-    for name, sets in (("Office-using jobs", OFFICE_SETS), ("Healthcare jobs", HEALTH_SETS), ("Retail jobs", RETAIL_SETS),
-                       ("Industrial jobs", INDUSTRIAL_SETS), ("Leisure and hospitality jobs", LEISURE_SETS)):
-        label = qcew_group(now, base, sets)[0]
-        codes = dict(sets).get(label)
-        pts = []
-        for y in span:
-            d = per_year.get(y)
-            if not d or not d["private"] or not codes or any(c.lstrip("-") in d["hidden"] or c.lstrip("-") not in d["ind"] for c in codes):
-                continue
-            pts.append((y, sum((-1 if c.startswith("-") else 1) * (d["ind"][c.lstrip("-")] or 0) for c in codes) / 1000))
-        if len(pts) >= 3:
-            ts_add(geo, f"{name} (QCEW, thousands; {label})", pts, "BLS QCEW")
-    pts = [(y, per_year[y]["estabs"]) for y in span if per_year.get(y) and per_year[y].get("estabs")]
+    per_year = {y: (now if y == latest else (base if y == 2019 else sums_in(y))) for y in range(2019, latest + 1)}
+    pts = [(y, per_year[y]["estabs"]) for y in sorted(per_year) if per_year.get(y) and per_year[y].get("estabs")]
     if len(pts) >= 3:
         ts_add(geo, "Private establishments (QCEW)", pts, "BLS QCEW")
-
-    # 1- and 10-year change for the office-using and healthcare groups (same suppression rules)
-    for yrs, suffix in ((1, "g1"), (10, "g10")):
-        rows_o, url_o = qcew_year(area, latest - yrs)
-        if not rows_o:
-            continue
-        other = qcew_boundary_fix(geo, area, latest - yrs, qcew_sums(rows_o))
-        if other["private"] is None:
-            continue
-        for metric, sets in (("office_jobs", OFFICE_SETS), ("health_jobs", HEALTH_SETS)):
-            label, n_now, n_o, note = qcew_group(now, other, sets)
-            if n_now and n_o:
-                add(f"{metric}_{suffix}", pct(n_now, n_o), f"{latest - yrs}-{latest} annual, {label}" + (f"; {note}" if note else ""),
-                    url_now + " | " + url_o)
 
     # risk: federal government jobs and the most concentrated industry (location quotient vs the US)
     us_rows, us_url = qcew_year("US000", latest)
@@ -1524,7 +1618,7 @@ def bea_metrics(geo, add):
 
 # Plausible range for each metric. A value outside it is not necessarily wrong, but should be looked at.
 RANGES = {
-    "pop_g5": (-10, 30), "pop_g1": (-3, 6), "net_mig_per1k": (-25, 40), "intl_mig_per1k": (-2, 25), "hh_g5": (-5, 40),
+    "pop_g5": (-10, 30), "pop_g5_acs": (-15, 35), "college_share": (0, 60), "office_jobs_k": (0, 3000), "pop_g1": (-3, 6), "net_mig_per1k": (-25, 40), "intl_mig_per1k": (-2, 25), "hh_g5": (-5, 40),
     "med_hhi": (35000, 200000), "inc_g5_real": (-15, 25), "age65_share": (8, 40), "ba_share": (10, 70),
     "median_age": (25, 55), "lfpr": (45, 80), "wfh_share": (2, 35), "renter_share": (15, 60), "rental_vacancy": (1, 15),
     "median_rent": (600, 3500), "home_value": (90000, 1500000), "rent_to_income": (10, 40),

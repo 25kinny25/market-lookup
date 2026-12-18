@@ -189,7 +189,7 @@ class Parcels:
             ok = str(r.get("CONVEY1") or "").strip() in ("1", "3") and price and price >= MIN_SALE
             yr = _num(r.get("YEARBLT"))
             self._add(MD_COUNTY.get((r.get("JURSCODE") or "").strip()), {
-                "st": "MD", "id": r.get("ACCTID"), "type": t, "addr": (r.get("ADDRESS") or "").strip().title() or f"SDAT account {r.get('ACCTID')}",
+                "st": "MD", "id": r.get("ACCTID"), "type": t, "addr": (r.get("ADDRESS") or "").strip().title(),
                 "city": (r.get("CITY") or "").strip().lower(), "sf": _num(r.get("SQFTSTRC")) or None,
                 "yr": int(yr) if yr and 1700 < yr <= date.today().year else None, "value": _num(r.get("NFMTTLVL")),
                 "sale": sale.isoformat() if ok and sale else None, "price": price if ok and sale else None})
@@ -297,6 +297,7 @@ class Parcels:
                 d = deals.setdefault(k, {"st": r["st"], "sale": r["sale"], "price": r["price"], "parcels": [], "sf": 0})
                 d["parcels"].append(r)
                 d["sf"] += r["sf"] or 0
+                d["sf_all"] = d.get("sf_all", True) and bool(r["sf"])
         end = max(self.asof[s] for s in sts if s in self.asof) if any(s in self.asof for s in sts) else None
         if end:
             e = date.fromisoformat(end)
@@ -314,25 +315,39 @@ class Parcels:
             for key, types in (("prop_office_psf", ("Office", "Medical office")), ("prop_retail_psf", ("Retail",)),
                                ("prop_ind_psf", ("Industrial",))):
                 ps = [d["price"] / d["sf"] for d in deals.values() if d["sale"] >= y2 and d["st"] == "MD" and d["sf"] >= 2000
-                      and all(p["type"] in types for p in d["parcels"])]
+                      and d.get("sf_all") and all(p["type"] in types for p in d["parcels"])]
                 if len(ps) >= 5:
                     add(key, statistics.median(ps), f"24 months to {e:%b %Y}, {len(ps)} Maryland sales of 2,000+ sq ft{note}", PAGES["MD"])
             recent = sorted((d for d in deals.values() if d["sale"] >= y2), key=lambda d: -d["price"])[:15]
             out = []
             for d in recent:
-                p0 = d["parcels"][0]
+                # the address: the first parcel in the sale that has one on the roll (lots and garages often have none)
+                withaddr = [p for p in d["parcels"] if p["addr"]]
+                p0 = withaddr[0] if withaddr else d["parcels"][0]
+                extra = len(d["parcels"]) - 1
+                addr = p0["addr"] or f"No street address on the tax roll (account {p0['id']})"
                 types = sorted({_short_type(p["type"]) for p in d["parcels"]})
                 yrs_d = [p["yr"] for p in d["parcels"] if p["yr"]]
-                out.append({"addr": p0["addr"] + (f" (+{len(d['parcels']) - 1} parcels)" if len(d["parcels"]) > 1 else ""),
+                if d["st"] != "MD":
+                    why = "Building size isn't on this state's tax roll"
+                elif not d["sf"]:
+                    why = "Building size isn't recorded on the tax roll for this property"
+                elif not d.get("sf_all"):
+                    why = "Size is recorded for only some of the parcels sold, so price per sq ft would be overstated"
+                elif d["sf"] < 2000:
+                    why = "Under 2,000 sq ft of building (land or small-building sale)"
+                else:
+                    why = ""
+                out.append({"addr": addr + (f" (+{extra} parcel{'s' if extra > 1 else ''})" if extra else ""),
                             "city": p0["city"].title(), "st": d["st"], "type": " / ".join(types), "date": d["sale"],
-                            "price": round(d["price"]), "sf": round(d["sf"]) or None,
-                            "psf": round(d["price"] / d["sf"]) if d["sf"] >= 2000 else None,
-                            "yr": min(yrs_d) if yrs_d else None, "url": PAGES[d["st"]]})
+                            "price": round(d["price"]), "sf": round(d["sf"]) if d["sf"] and d.get("sf_all") else None,
+                            "psf": None if why else round(d["price"] / d["sf"]), "why": why or None,
+                            "yr": min(yrs_d) if yrs_d else None, "url": PAGES[d["st"]], "acct": p0["id"]})
             # median price per square foot by property type and sale year (Maryland, the roll with building size)
             by = {}
             for d in deals.values():
                 types = {p["type"] for p in d["parcels"]}
-                if d["st"] != "MD" or d["sf"] < 2000 or len(types) != 1:
+                if d["st"] != "MD" or d["sf"] < 2000 or not d.get("sf_all") or len(types) != 1:
                     continue
                 t = _short_type(types.pop())
                 by.setdefault(t, {}).setdefault(d["sale"][:4], []).append(d["price"] / d["sf"])
@@ -340,5 +355,6 @@ class Parcels:
             psf_years = {t: {y: [round(statistics.median(v)), len(v)] for y, v in sorted(ys.items()) if len(v) >= 3 and y >= first}
                          for t, ys in by.items()}
             psf_years = {t: v for t, v in psf_years.items() if v}
-            return {"sales": out, "psf_years": psf_years, "through": e.isoformat()}
+            return {"sales": out, "psf_years": psf_years, "through": e.isoformat(),
+                    "through_by_state": {st: self.asof[st] for st in sts if st in self.asof}}
         return {"sales": [], "psf_years": {}}
