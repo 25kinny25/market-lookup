@@ -6,8 +6,8 @@ published for counties and metros, so a ZIP page opens next to its main county a
 
 Main county: from Census files only. 2020 Census tract populations are split across ZIPs by land area (Census
 2020 ZCTA-tract file), giving each county's share of the ZIP's residents; the largest is the main county. If that
-fails, the ZCTA-county file's land-area shares are used instead (labelled). The town label is the Census place
-covering most of the ZIP's land (ZCTA-place file).
+fails, the ZCTA-county file's land-area shares are used instead (labelled). The town label is the Census place with
+the most residents in the ZIP (land overlap times the place's 2020 population density).
 
 Name lookups: many places people search for (Hunt Valley, MD) are not Census towns. The USGS Geographic Names file
 lists them with a location; each is matched to the nearest ZIP and nearest Census town by straight-line distance,
@@ -50,6 +50,25 @@ def _tract_pop():
     return out
 
 
+def _place_pop():
+    """{7-digit place GEOID: 2020 Census residents}, one call per state (cached for good)."""
+    import more_sources as X
+    out = {}
+    for fips in X.ALL_STATES + ["11"]:
+        u = (f"https://api.census.gov/data/2020/dec/pl?get=P1_001N&for=place:*&in=state:{fips}"
+             + (f"&key={M.KEYS['census']}" if M.KEYS.get("census") else ""))
+        try:
+            body = M.cached(u, f"pl2020_places_{fips}.json", 3650)
+            rows = json.loads(body) if body else []
+        except Exception as e:  # noqa: BLE001
+            M.log(f"ZIPs: 2020 place counts failed for state {fips}: {M.redact(str(e))[:120]}")
+            rows = []
+        for r in rows[1:]:
+            d = dict(zip(rows[0], r))
+            out[d["state"] + d["place"]] = int(d["P1_001N"] or 0)
+    return out
+
+
 def _rel(url, name, other):
     """Rows of a Census 2020 ZCTA relationship file: (zcta, other GEOID, land area of the part, land area of other)."""
     body = M.cached(url, name, 3650)
@@ -65,7 +84,7 @@ def zip_county():
     """{zcta: {"county", "share", "how", "city", "others": [(county, share)]}}, from Census files only.
     County shares are by 2020 population: each tract's residents are split across the ZIPs it touches by land area
     (tracts nest in counties, so the county split is exact up to that one step). The town label is the Census
-    place covering most of the ZIP's land (2020 ZCTA-place file)."""
+    place with the most residents in the ZIP (land overlap times the place's 2020 density)."""
     parts, how = {}, None
     tp = _tract_pop()
     if tp:
@@ -81,9 +100,11 @@ def zip_county():
     city = {}
     try:
         best = {}
-        for z, pl, a, _, nm in _rel(REL_PLACE, "zcta_place_rel2020.txt", "PLACE"):
-            if a > best.get(z, (0,))[0]:
-                best[z] = (a, pl, nm)
+        ppop = _place_pop()
+        for z, pl, a, pa, nm in _rel(REL_PLACE, "zcta_place_rel2020.txt", "PLACE"):
+            w = a * ppop[pl] / pa if pl in ppop and pa else a * 1e-9  # residents, assuming even density in the place
+            if w > best.get(z, (0,))[0]:
+                best[z] = (w, pl, nm)
         for z, (a, pl, nm) in best.items():
             city[z] = (re.sub(r" (CDP|city|town|village|borough|municipality|city and borough)$", "", nm), M.FIPS_TO_ABBR.get(pl[:2], ""))
     except Exception as e:  # noqa: BLE001
