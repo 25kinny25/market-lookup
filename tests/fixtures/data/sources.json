@@ -1,0 +1,485 @@
+{
+"built": "2026-12-18 15:13",
+"sources": [
+{
+"id": "census_popest",
+"name": "Census Population Estimates",
+"publisher": "US Census Bureau",
+"url": "https://www.census.gov/programs-surveys/popest.html",
+"module": "market_pull.PopEst",
+"steps": [
+"population"
+],
+"cadence": "annual",
+"licence": "Public domain (US federal government work)",
+"redistribution": "allowed",
+"gate": "always on",
+"hosts": [
+"www2.census.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "census_acs",
+"name": "Census American Community Survey (1-year and 5-year)",
+"publisher": "US Census Bureau",
+"url": "https://www.census.gov/programs-surveys/acs",
+"module": "market_pull.ACS, national.BulkACS",
+"steps": [
+"ACS"
+],
+"cadence": "annual",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on",
+"hosts": [
+"api.census.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "census_bps",
+"name": "Census Building Permits Survey",
+"publisher": "US Census Bureau",
+"url": "https://www.census.gov/construction/bps/",
+"module": "market_pull.Permits",
+"steps": [
+"permits"
+],
+"cadence": "monthly / annual",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on",
+"hosts": [
+"www2.census.gov",
+"www.census.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "census_cbp",
+"name": "Census County and ZIP Code Business Patterns",
+"publisher": "US Census Bureau",
+"url": "https://www.census.gov/programs-surveys/cbp.html",
+"module": "more_sources.CBP",
+"steps": [
+"CBP"
+],
+"cadence": "annual (about 2 years behind)",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on",
+"hosts": [
+"api.census.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "census_bds",
+"name": "Census Business Dynamics Statistics",
+"publisher": "US Census Bureau",
+"url": "https://www.census.gov/programs-surveys/bds.html",
+"module": "more_sources.BDS",
+"steps": [
+"BDS"
+],
+"cadence": "annual",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on",
+"hosts": [
+"api.census.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "census_qwi",
+"name": "Census Quarterly Workforce Indicators",
+"publisher": "US Census Bureau (LEHD)",
+"url": "https://www.census.gov/data/developers/data-sets/qwi.html",
+"module": "more_sources.QWI",
+"steps": [
+"QWI"
+],
+"cadence": "quarterly",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on",
+"hosts": [
+"api.census.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "census_geo",
+"name": "Census 2020 ZCTA relationship files, Gazetteer and 2020 Census counts (ZIP to county and town)",
+"publisher": "US Census Bureau",
+"url": "https://www.census.gov/geographies/reference-files/time-series/geo/relationship-files.2020.html",
+"module": "zips.zip_county",
+"steps": [],
+"cadence": "fixed (2020)",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on",
+"hosts": [
+"www2.census.gov",
+"api.census.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "bls",
+"name": "BLS CES, LAUS, QCEW and CPI",
+"publisher": "US Bureau of Labor Statistics",
+"url": "https://www.bls.gov/",
+"module": "market_pull.bls_series, national.bulk_qcew_year",
+"steps": [
+"BLS",
+"QCEW"
+],
+"cadence": "monthly / quarterly",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on; API key has a daily cap (BLS_API_KEY)",
+"hosts": [
+"api.bls.gov",
+"data.bls.gov"
+],
+"status": "cached",
+"as_of": null
+},
+{
+"id": "bea",
+"name": "BEA Regional accounts (income, GDP) and Regional Price Parities",
+"publisher": "US Bureau of Economic Analysis",
+"url": "https://apps.bea.gov/regional/",
+"module": "market_pull.bea_metrics",
+"steps": [
+"BEA"
+],
+"cadence": "annual",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on",
+"hosts": [
+"apps.bea.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "fred_fhfa",
+"name": "FHFA House Price Index (via FRED)",
+"publisher": "Federal Housing Finance Agency",
+"url": "https://fred.stlouisfed.org/",
+"module": "market_pull.fred_metrics",
+"steps": [
+"FRED"
+],
+"cadence": "quarterly / annual",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on",
+"hosts": [
+"api.stlouisfed.org"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "fred_realtor",
+"name": "Realtor.com Housing Inventory Core Metrics (via FRED)",
+"publisher": "Realtor.com (Move, Inc.)",
+"url": "https://fred.stlouisfed.org/series/ACTLISCOUUS",
+"module": "market_pull.fred_metrics",
+"steps": [
+"FRED"
+],
+"cadence": "monthly",
+"licence": "Copyrighted: citation required (FRED tag)",
+"redistribution": "with citation: \"Realtor.com, Housing Inventory Core Metrics, retrieved from FRED, Federal Reserve Bank of St. Louis\"",
+"gate": "always on",
+"hosts": [
+"api.stlouisfed.org"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "fred_rates",
+"name": "Freddie Mac 30-year mortgage rate and US Treasury 10-year yield (via FRED)",
+"publisher": "Freddie Mac; US Treasury",
+"url": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+"module": "market_pull.fred_metrics",
+"steps": [
+"FRED"
+],
+"cadence": "weekly / daily",
+"licence": "Freddie Mac PMMS: copyrighted, citation required; Treasury: public domain",
+"redistribution": "with citation",
+"gate": "always on",
+"hosts": [
+"api.stlouisfed.org"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "hud_fmr",
+"name": "HUD Fair Market Rents",
+"publisher": "US Department of Housing and Urban Development",
+"url": "https://www.huduser.gov/portal/datasets/fmr.html",
+"module": "national.hud_year",
+"steps": [
+"HUD"
+],
+"cadence": "annual",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on (HUD_API_TOKEN)",
+"hosts": [
+"www.huduser.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "hud_usps",
+"name": "HUD-USPS vacancy data",
+"publisher": "HUD / USPS",
+"url": "https://www.huduser.gov/portal/datasets/usps.html",
+"module": "(removed)",
+"steps": [],
+"cadence": "quarterly",
+"licence": "Sub-licence: government and nonprofit users only; no distribution",
+"redistribution": "not allowed",
+"gate": "not used: listed only as a gap in 'What this can't tell you'",
+"hosts": [],
+"status": "not used",
+"as_of": null
+},
+{
+"id": "gsa",
+"name": "GSA Inventory of Owned and Leased Properties",
+"publisher": "US General Services Administration",
+"url": "https://www.iolp.gsa.gov/",
+"module": "market_sources.FederalLeases",
+"steps": [
+"GSA"
+],
+"cadence": "weekly",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on",
+"hosts": [
+"inventory.data.gov",
+"catalog.data.gov",
+"www.iolp.gsa.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "usaspending",
+"name": "USAspending.gov federal contracts",
+"publisher": "US Department of the Treasury",
+"url": "https://www.usaspending.gov/",
+"module": "more_sources.Contracts",
+"steps": [
+"USAspending"
+],
+"cadence": "monthly",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on",
+"hosts": [
+"api.usaspending.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "irs",
+"name": "IRS SOI county-to-county migration",
+"publisher": "Internal Revenue Service",
+"url": "https://www.irs.gov/statistics/soi-tax-stats-migration-data",
+"module": "more_sources.IRS",
+"steps": [
+"IRS"
+],
+"cadence": "annual",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on",
+"hosts": [
+"www.irs.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "sec_cmbs",
+"name": "SEC EDGAR CMBS filings (Form ABS-EE)",
+"publisher": "US Securities and Exchange Commission",
+"url": "https://www.sec.gov/edgar/search/",
+"module": "cmbs.CMBS",
+"steps": [
+"CMBS"
+],
+"cadence": "monthly",
+"licence": "Public filings",
+"redistribution": "allowed",
+"gate": "always on (SEC_CONTACT variable for the User-Agent)",
+"hosts": [
+"www.sec.gov",
+"efts.sec.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "fema_nri",
+"name": "FEMA National Risk Index",
+"publisher": "Federal Emergency Management Agency",
+"url": "https://hazards.fema.gov/nri/data-resources",
+"module": "more_sources.NRI",
+"steps": [
+"FEMA"
+],
+"cadence": "irregular",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "on, but FEMA's download has refused the build's requests (403) since Nov 2026: figures appear only if a copy is uploaded to pipeline/",
+"hosts": [
+"hazards.fema.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "fbi_cde",
+"name": "FBI Crime Data Explorer (agency offense counts)",
+"publisher": "Federal Bureau of Investigation",
+"url": "https://cde.ucr.cjis.gov/",
+"module": "crime.py (own workflow, crime.yml)",
+"steps": [
+"FBI"
+],
+"cadence": "annual",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "on once crime.yml has finished a pull (DATA_GOV_API_KEY)",
+"hosts": [
+"api.usa.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "usgs_gnis",
+"name": "USGS Geographic Names (place-name lookup)",
+"publisher": "US Geological Survey",
+"url": "https://www.usgs.gov/tools/geographic-names-information-system-gnis",
+"module": "zips.aliases",
+"steps": [],
+"cadence": "irregular",
+"licence": "Public domain",
+"redistribution": "allowed",
+"gate": "always on",
+"hosts": [
+"prd-tnm.s3.amazonaws.com"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "tax_rolls",
+"name": "State tax rolls: Maryland SDAT, New Jersey MOD-IV, DC Office of Tax and Revenue",
+"publisher": "State of Maryland; State of New Jersey; District of Columbia",
+"url": "https://sdat.dat.maryland.gov/",
+"module": "parcels.Parcels",
+"steps": [
+"property records"
+],
+"cadence": "monthly to annual",
+"licence": "Public records / open data (DC: CC BY 4.0)",
+"redistribution": "allowed with attribution",
+"gate": "always on",
+"hosts": [
+"opendata.maryland.gov",
+"geodata.md.gov",
+"mdgeodata.md.gov",
+"services2.arcgis.com",
+"nj.gov",
+"opendata.dc.gov",
+"maps2.dcgis.dc.gov"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "zillow",
+"name": "Zillow Research (ZHVI home values, ZORI rents)",
+"publisher": "Zillow Group",
+"url": "https://www.zillow.com/research/data/",
+"module": "market_sources.Zillow, zips.ZipZillow",
+"steps": [
+"Zillow"
+],
+"cadence": "monthly",
+"licence": "Free for public use; clear attribution to Zillow required (subject to Zillow's Terms of Use)",
+"redistribution": "with attribution",
+"gate": "COMPANY_SOURCES: on by default",
+"hosts": [
+"files.zillowstatic.com"
+],
+"status": "ok",
+"as_of": null
+},
+{
+"id": "redfin",
+"name": "Redfin Data Center",
+"publisher": "Redfin",
+"url": "https://www.redfin.com/news/data-center/",
+"module": "market_sources.Redfin",
+"steps": [
+"Redfin"
+],
+"cadence": "monthly",
+"licence": "\"Non-commercial purposes only, with attribution to Redfin\"",
+"redistribution": "non-commercial only",
+"gate": "COMPANY_SOURCES: OFF by default; needs sign-off that this use is non-commercial",
+"hosts": [
+"redfin-public-data.s3.us-west-2.amazonaws.com"
+],
+"status": "off",
+"as_of": null
+},
+{
+"id": "apartmentlist",
+"name": "Apartment List rent estimates and vacancy index",
+"publisher": "Apartment List",
+"url": "https://www.apartmentlist.com/research/category/data-rent-estimates",
+"module": "market_sources.AptList",
+"steps": [
+"Apartment List"
+],
+"cadence": "monthly",
+"licence": "No data licence published; site terms allow personal, non-commercial use and bar redistribution",
+"redistribution": "unclear",
+"gate": "COMPANY_SOURCES: OFF by default; needs written permission or a published data licence",
+"hosts": [
+"www.apartmentlist.com"
+],
+"status": "off",
+"as_of": null
+}
+]
+}

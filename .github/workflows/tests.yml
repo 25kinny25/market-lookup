@@ -1,0 +1,32 @@
+name: Tests (offline, no API calls)
+
+on:
+  push:
+    branches: [main]
+    paths: [pipeline/**, site/**, tests/**, .github/workflows/tests.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Pipeline tests (downloads are faked; no keys used)
+        run: |
+          pip install -r pipeline/requirements.txt pytest
+          python -m pytest -q tests
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Page and export parity test
+        run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+          node tests/parity.js

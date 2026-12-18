@@ -6,10 +6,15 @@ download each file once, keep only what we use, and look up a location by its CB
 code (or, where a file has no codes, by its name). Every figure keeps a link to the company's
 own data page.
 
-Terms: Redfin asks for attribution and says its data is for non-commercial use; Zillow and
-Apartment List ask for attribution. The site and the Excel output name each source on every row.
-Set COMPANY_SOURCES=off in the environment (or [options] company_sources = off in config.ini)
-to leave all three out.
+Terms (checked Dec 2026; see sources.json):
+- Zillow Research: free for public use with clear attribution to Zillow. On by default.
+- Redfin Data Center: "non-commercial purposes only, with attribution". OFF by default: this site is used for
+  brokerage work, so turning it on needs a sign-off that the use is non-commercial.
+- Apartment List: its site terms allow personal, non-commercial use only and bar redistribution; the research
+  CSVs carry no separate licence. OFF by default for the same reason.
+- GSA's lease inventory is a federal public dataset and is always on.
+COMPANY_SOURCES (repository variable or environment) picks the company feeds: empty or "on" = zillow only,
+"off" = none, or a comma list such as "zillow,redfin,apartmentlist" once their terms are cleared.
 """
 import csv
 import io
@@ -78,20 +83,41 @@ RANGES = {"zhvi": (60000, 2000000), "zhvi_g1": (-20, 25), "zori": (600, 5000), "
           "al_rent": (600, 5000), "al_vacancy": (1, 15)}
 
 
-def enabled():
+OWNERS = {"zillow": ("zhvi", "zori"), "redfin": ("rf_",), "apartmentlist": ("al_",)}
+DEFAULT = {"zillow"}
+
+
+def enabled_set():
     v = os.environ.get("COMPANY_SOURCES", "")
     if not v:
         import configparser
         cfg = configparser.ConfigParser()
         cfg.read(M.HERE / "config.ini")
         v = cfg.get("options", "company_sources", fallback="on") if cfg.has_section("options") else "on"
-    return v.strip().lower() not in ("off", "no", "false", "0")
+    v = v.strip().lower()
+    if v in ("", "on", "yes", "true", "1"):
+        return set(DEFAULT)
+    if v in ("off", "no", "false", "0"):
+        return set()
+    if v == "all":
+        return set(OWNERS)
+    return {x.strip().replace(" ", "") for x in v.split(",") if x.strip().replace(" ", "") in OWNERS}
+
+
+def enabled():
+    return True  # GSA (public) always runs; company feeds are picked by enabled_set()
+
+
+def _owner(k):
+    return next((o for o, pre in OWNERS.items() if k.startswith(pre)), "gsa")
 
 
 def register():
-    """Add these metrics to market_pull's tables so its outputs and checks know them."""
-    M.METRICS.update(METRICS)
-    M.RANGES.update(RANGES)
+    """Add the metrics of the enabled feeds to market_pull's tables so its outputs and checks know them."""
+    on = enabled_set() | {"gsa"}
+    M.METRICS.update({k: v for k, v in METRICS.items() if _owner(k) in on})
+    M.RANGES.update({k: v for k, v in RANGES.items() if _owner(k) in on})
+    M.log(f"Company feeds on: {', '.join(sorted(enabled_set())) or 'none'} (GSA always on)")
 
 
 def _download(url, name, days=7):
@@ -454,7 +480,9 @@ def company_metrics(geo, add):
     """Run all three; each one fails on its own without stopping the others."""
     global _SOURCES
     if _SOURCES is None:
-        _SOURCES = [Zillow(), Redfin(), AptList(), FederalLeases()]
+        on = enabled_set()
+        _SOURCES = ([Zillow()] if "zillow" in on else []) + ([Redfin()] if "redfin" in on else []) + \
+                   ([AptList()] if "apartmentlist" in on else []) + [FederalLeases()]
     for s in _SOURCES:
         try:
             s.metrics(geo, add)

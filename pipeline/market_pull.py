@@ -43,6 +43,7 @@ import io
 import hashlib
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -211,63 +212,135 @@ def redact(url):
     return url
 
 
+# What every download did this build, for site/data/build_health.json: per host (answers, retries, rate limits,
+# failures) and per saved file (fresh download, confirmed unchanged, served from an older copy, failed).
+HEALTH = {"hosts": {}, "files": {}}
+
+
+def _host_stat(url, what):
+    h = urllib.parse.urlsplit(url).netloc or "?"
+    d = HEALTH["hosts"].setdefault(h, {"ok": 0, "retried": 0, "rate_limited": 0, "failed": 0})
+    d[what] += 1
+
+
+def _iso(ts):
+    return dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _pause(i, retry_after=None):
+    """Exponential backoff with jitter, so retries from many requests don't arrive in step. A server's own
+    Retry-After (seconds) is honoured up to two minutes."""
+    base = 3 * 2 ** i
+    if retry_after:
+        try:
+            base = max(base, min(120, float(retry_after)))
+        except ValueError:
+            pass
+    time.sleep(base + random.uniform(0, base / 2))
+
+
+LAST_HEADERS = {}  # response headers of the last successful http() call (ETag, Last-Modified)
+
+
 def http(url, data=None, headers=None, tries=5, timeout=90):
     h = dict(UA)
     if headers:
         h.update(headers)
     last = None
     for i in range(tries):
+        retry_after = None
         try:
             req = urllib.request.Request(url, data=data, headers=h)
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.status, r.read()
+                LAST_HEADERS.clear()
+                LAST_HEADERS.update({k.lower(): v for k, v in r.headers.items()})
+                body = r.read()
+                _host_stat(url, "ok")
+                return r.status, body
         except urllib.error.HTTPError as e:
             if e.code in (400, 404, 204, 304):
+                _host_stat(url, "ok")
                 try:
                     return e.code, e.read()
                 except Exception:
                     return e.code, b""
+            if e.code == 429:
+                _host_stat(url, "rate_limited")
+            retry_after = e.headers.get("Retry-After") if e.headers else None
             last = e  # 429 and 5xx: the server is busy, wait longer each time
         except Exception as e:  # network hiccup
             last = e
         if i < tries - 1:
-            time.sleep(3 * 2 ** i)
+            _host_stat(url, "retried")
+            _pause(i, retry_after)
+    _host_stat(url, "failed")
     raise RuntimeError(f"request failed: {redact(url)} ({last})")
+
+
+def _save(p, body, etag=None):
+    """Write a downloaded file in one step (a half-written file is never left behind) and remember its ETag."""
+    tmp = p.with_name(p.name + ".part")
+    tmp.write_bytes(body)
+    os.replace(tmp, p)
+    tag = p.with_name(p.name + ".etag")
+    if etag:
+        tag.write_text(etag)
+    elif tag.exists():
+        tag.unlink()
 
 
 def cached(url, name, max_age_days=30):
     """Download a file and keep it in ./cache. A cached copy is never trusted blindly: unless it is a
     closed historical file (max_age_days >= 3650), the source is asked whether it changed since we saved
-    it (If-Modified-Since), so a re-release at the same address is always picked up. max_age_days is
-    the hard limit after which the file is downloaded again regardless."""
+    it (If-None-Match with the saved ETag, and If-Modified-Since), so a re-release at the same address is
+    always picked up. max_age_days is the hard limit after which the file is downloaded again regardless.
+    Whenever a download fails and an older copy exists, the older copy is used and the build health says so."""
     CACHE.mkdir(exist_ok=True)
     p = CACHE / name
     have = p.exists() and p.stat().st_size > 0
+    rec = HEALTH["files"].setdefault(name, {"url": redact(url)})
+
+    def done(status, body):
+        rec["status"] = status
+        rec["fetched_at"] = _iso(p.stat().st_mtime) if p.exists() else None
+        return body
+
     if have and (time.time() - p.stat().st_mtime) < max_age_days * 86400:
         if max_age_days >= 3650 or (time.time() - p.stat().st_mtime) < 6 * 3600:
-            return p.read_bytes()
+            return done("reused", p.read_bytes())
         since = email.utils.formatdate(p.stat().st_mtime, usegmt=True)
+        cond = {"If-Modified-Since": since}
+        tag = p.with_name(p.name + ".etag")
+        if tag.exists():
+            cond["If-None-Match"] = tag.read_text().strip()
         try:
-            status, body = http(url, headers={"If-Modified-Since": since}, tries=3)
+            status, body = http(url, headers=cond, tries=3)
         except RuntimeError:
             log(f"Could not check {redact(url)} for a newer release; using the copy saved {since}")
-            return p.read_bytes()
+            return done("cached", p.read_bytes())
         if status == 304:
             os.utime(p)  # the source confirmed our copy is its latest release
-            return p.read_bytes()
+            return done("unchanged", p.read_bytes())
         if status != 200 or not body:
             log(f"{redact(url)} answered {status}; using the copy saved {since}")
-            return p.read_bytes()
-        p.write_bytes(body)
-        return body
-    status, body = http(url)
+            return done("cached", p.read_bytes())
+        _save(p, body, LAST_HEADERS.get("etag"))
+        return done("fresh", body)
+    try:
+        status, body = http(url)
+    except RuntimeError:
+        if have:
+            log(f"Could not refresh {redact(url)}; using an older saved copy")
+            return done("cached", p.read_bytes())
+        done("failed", None)
+        raise
     if status != 200 or not body:
         if have:
             log(f"Could not refresh {redact(url)}; using an older saved copy")
-            return p.read_bytes()
-        return None
-    p.write_bytes(body)
-    return body
+            return done("cached", p.read_bytes())
+        return done("failed", None)
+    _save(p, body, LAST_HEADERS.get("etag"))
+    return done("fresh", body)
 
 
 def num(x):
@@ -755,7 +828,7 @@ def bls_series(ids, start, end):
     url = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
     folder = CACHE / "bls"
     folder.mkdir(parents=True, exist_ok=True)
-    stats = {"api": 0, "fresh": 0, "fallback": 0, "missing": 0}
+    stats = {"api": 0, "fresh": 0, "fallback": 0, "missing": 0, "rate_limited": 0}
     for i in range(0, len(ids), 50):
         chunk = ids[i:i + 50]
         key = hashlib.sha1(json.dumps([chunk, start, end]).encode()).hexdigest()[:20]
@@ -779,6 +852,8 @@ def bls_series(ids, start, end):
                 stats["api"] += 1
             else:
                 msg = "; ".join(got.get("message", []) or [str(got.get("status"))])
+                if re.search(r"threshold|daily|limit|429", msg, re.I):
+                    stats["rate_limited"] += 1
                 if stats["fallback"] + stats["missing"] == 0:
                     log("BLS API refused a request: " + redact(msg))
                 if p.exists():
@@ -1033,6 +1108,9 @@ def qcew_units(geo, area, years):
     return out
 
 
+QCEW_CHECK = {"groups": 0, "inconsistent": 0}
+
+
 def qcew_group_units(geo, area, years, sets):
     """One industry group across `years`, counting only cells disclosed in every year.
     Returns dict(label, values, private, cover, dropped, n_units) where values is None when
@@ -1040,7 +1118,7 @@ def qcew_group_units(geo, area, years, sets):
     best = None
     for kind, maps in qcew_units(geo, area, years):
         units = list(maps[0])
-        weight = {u: (maps[-1 if len(maps) > 1 else 0][u] or {}).get("total") for u in units}
+        weight = {u: (maps[-1 if len(maps) > 1 else 0].get(u) or {}).get("total") for u in units}
         if any(not w for w in weight.values()):  # a county file is missing: can't tell how much is left out
             continue
         allw = sum(weight.values())
@@ -1056,6 +1134,16 @@ def qcew_group_units(geo, area, years, sets):
             break
     if not best:
         return None
+    # Consistency guard (reported in build_health.json): a year-over-year figure must compare the same units (the
+    # metro file, or the same set of today's counties) in every year, and every unit counted must be present in each.
+    QCEW_CHECK["groups"] += 1
+    keys = [set(m) for m in best["maps"]]
+    if any(k != keys[0] for k in keys) or any(not m.get(u) for m in best["maps"] for u in best["ok"]):
+        QCEW_CHECK["inconsistent"] += 1
+        log(f"{getattr(geo, 'label', area)}: QCEW comparison skipped: the counties differ between years")
+        best["values"] = best["private"] = None
+        best["cover"] = 0
+        return best
     if best["cover"] < MIN_COVER:
         best["values"] = best["private"] = None
         return best

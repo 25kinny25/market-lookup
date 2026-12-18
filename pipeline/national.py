@@ -123,7 +123,7 @@ def step_of(source):
                       ("Unemployment", "BLS"), ("Consumer Price", "BLS"), ("Building Permits", "permits"), ("HUD", "HUD"),
                       ("BEA Regional (", "BEA"), ("GDP by county", "BEA"), ("via FRED", "FRED"), ("Zillow", "Zillow"),
                       ("Redfin", "Redfin"), ("Apartment List", "Apartment List"), ("GSA", "GSA"), ("FBI Crime", "FBI"),
-                      ("Business Dynamics", "BDS"), ("County Business Patterns", "CBP"), ("Workforce Indicators", "QWI"),
+                      ("Business Dynamics", "BDS"), ("County Business Patterns", "CBP"), ("ZIP Code Business Patterns", "CBP"), ("Workforce Indicators", "QWI"),
                       ("IRS SOI", "IRS"), ("USAspending", "USAspending"), ("FEMA", "FEMA"), ("SEC EDGAR", "CMBS"), ("State tax rolls", "property records")):
         if key in source:
             return step
@@ -700,7 +700,8 @@ def write_screens():
     """One small file per state for the statewide screener: every county, metro and town in the state with the
     figures the property-type lenses use. A town takes its county's figure where it has none, and says so."""
     sizes = {"pop_k", "jobs_k", "households_k", "office_jobs_k", "prop_office_sf"}  # never borrowed: a town's size is its own
-    keys = sorted({k for L in LENSES.values() for k in L["key"]} | sizes | {"college_share", "fed_jobs_share", "pop_g5_acs"})
+    keys = sorted({k for L in LENSES.values() for k in L["key"]} | sizes | {"college_share", "fed_jobs_share", "pop_g5_acs",
+                                                                         "med_hhi", "cmbs_n"})
     docs = {}
     for f in (DATA / "loc").glob("*.json"):
         d = json.loads(f.read_text(encoding="utf-8"))
@@ -725,6 +726,9 @@ def write_screens():
             row["b"] = borrowed
         if d.get("suppressed"):
             row["x"] = sorted(d["suppressed"])
+        cached = sorted(k for k in keys if d["metrics"].get(k, {}).get("status") == "cached")
+        if cached:
+            row["c"] = cached
         if d["level"] == "cbsa" and d.get("peer") == "micro":
             row["l"] = "micro"
         for st in (d.get("states") or [])[: (None if d["level"] == "cbsa" else 1)]:
@@ -930,6 +934,7 @@ def build_towns(acs, cpi, cm, pr, places, built_ids, rank_pool, peers, pop_vinta
         if sl:
             doc["sales"], doc["psf_years"] = sl["sales"], sl["psf_years"]
             doc["sales_through"] = sl.get("through_by_state")
+        carry_over(doc)
         peers[doc["id"]] = "place"
         for k, v in doc["metrics"].items():
             if isinstance(v.get("value"), (int, float)):
@@ -959,7 +964,7 @@ def build_zips(acs, cpi, built_ids, county_to_cbsa, county_names, rank_pool, pee
     if not yr:
         M.log("ZIPs: no ACS 5-year ZIP data; ZIP pages skipped")
         return {}
-    zz = Z.ZipZillow()
+    zz = Z.ZipZillow() if "zillow" in S.enabled_set() else None  # Zillow can be switched off like the other company feeds
     if cbp is not None:
         try:
             cbp.load_zips()
@@ -995,7 +1000,7 @@ def build_zips(acs, cpi, built_ids, county_to_cbsa, county_names, rank_pool, pee
             M.log(f"{label}: ACS failed: {e}")
         add("pop_k", pa / 1000, f"{yr - 4}-{yr} ACS 5-year (ZIP Code Tabulation Area)", acs.page_url(yr, "acs5", g), src=ACS_SRC)
         try:
-            zz.metrics(z, add, g, S._series_metrics, S.ZILLOW_PAGE)
+            zz and zz.metrics(z, add, g, S._series_metrics, S.ZILLOW_PAGE)
         except Exception as e:  # noqa: BLE001
             M.log(f"{label}: Zillow ZIP failed: {e}")
         if cbp is not None:
@@ -1008,6 +1013,13 @@ def build_zips(acs, cpi, built_ids, county_to_cbsa, county_names, rank_pool, pee
                                           f"cbsa-{county_to_cbsa[county]}" in built_ids else [])
         doc = location_json(g, list(seen.values()), list(M.TS), parents=parents)
         doc["peer"], doc["failed"] = "zcta", {}
+        # how this ZIP maps to a county: shown on the scorecard, in verdicts and in the CSV
+        doc["geo_basis"] = {"county": f"county-{county}", "county_name": county_names.get(county, county),
+                            "share": info["share"], "how": info["how"],
+                            "others": [[f"county-{c}", county_names.get(c, c), sh] for c, sh in info["others"]],
+                            "county_fallback": "Inputs not published for ZIP codes (jobs, wages, permits, crime, "
+                                               "supply) use the main county's figures, and are labelled where used."}
+        carry_over(doc)
         doc["notes"] = [f"{label}: main county is {county_names.get(county, county)} ({info['share']}% by {info['how']})."
                         + (" Also in " + ", ".join(f"{county_names.get(c, c)} ({s}%)" for c, s in info["others"]) +
                            "; figures here use the main county only." if info["others"] else "")]
@@ -1019,6 +1031,125 @@ def build_zips(acs, cpi, built_ids, county_to_cbsa, county_names, rank_pool, pee
         done[doc["id"]] = round(pa)
     M.log(f"ZIPs: {len(done):,} ZIP pages (ZIPs with {Z.ZIP_MIN_POP:,}+ residents, ACS {yr - 4}-{yr})")
     return done
+
+
+# ------------------------------------------------------------------ last-good fallback and build health
+
+LASTGOOD = HERE / "lastgood"  # the previous published site/data (restored by the workflow from the Actions cache)
+CARRY_DAYS = 45  # a figure the source failed to supply is carried from the last good build for at most this long
+CARRIED = {}  # step -> number of figures carried this build
+AS_OF = {}  # step -> latest data period seen this build
+
+
+def _age_days(stamp):
+    try:
+        return (M.NOW - dt.datetime.strptime(stamp[:16], "%Y-%m-%d %H:%M")).days
+    except (TypeError, ValueError):
+        return None
+
+
+def carry_over(doc):
+    """When a source failed this week, keep last week's figure for this page (marked 'cached' with the date it was
+    first carried) instead of dropping it. Never for a figure that is now suppressed or no longer offered (a
+    switched-off feed, a removed metric), and never past CARRY_DAYS."""
+    f = LASTGOOD / "loc" / f"{doc['id']}.json"
+    if not f.exists():
+        return 0
+    try:
+        old = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    sup = doc.get("suppressed") or {}
+    n = 0
+    for k, v in (old.get("metrics") or {}).items():
+        if k in doc["metrics"] or k in sup or k not in M.METRICS or not isinstance(v.get("value"), (int, float)):
+            continue
+        since = v.get("cached_since") or old.get("built")
+        age = _age_days(since)
+        if age is None or age > CARRY_DAYS:
+            continue
+        doc["metrics"][k] = dict(v, status="cached", cached_since=since)
+        st = step_of(v.get("source", ""))
+        CARRIED[st] = CARRIED.get(st, 0) + 1
+        n += 1
+    return n
+
+
+_MON = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+
+def period_key(p):
+    """Sortable (year, month) for a period label like '2025', 'Q2 2026', 'Oct 2026', '2019-2023 ACS 5-year'."""
+    p = str(p or "")
+    ys = re.findall(r"(?<!\d)(19|20)(\d\d)(?!\d)", p)
+    if not ys:
+        return (0, 0)
+    y = max(int(a + b) for a, b in ys)
+    m = re.search(r"\bQ([1-4])\b", p)
+    if m:
+        return (y, int(m.group(1)) * 3)
+    for w in re.findall(r"[A-Za-z]{3,}", p):
+        if w[:3].lower() in _MON:
+            return (y, _MON[w[:3].lower()])
+    return (y, 12)
+
+
+def note_as_of(doc):
+    for v in doc["metrics"].values():
+        if v.get("status") == "cached":
+            continue
+        st = step_of(v.get("source", ""))
+        if st and period_key(v.get("period")) > period_key(AS_OF.get(st)):
+            AS_OF[st] = v.get("period")
+
+
+def write_sources_and_health(down, crime_on):
+    """site/data/sources.json (the manifest plus this build's status for each source: the page footer and the CSV
+    'Sources' section read it) and site/data/build_health.json (per source, per host and per saved file)."""
+    man = json.loads((HERE / "sources.json").read_text(encoding="utf-8"))
+    on = S.enabled_set()
+    hosts = M.HEALTH["hosts"]
+    files = M.HEALTH["files"]
+    bls = getattr(M.bls_series, "stats", {}) or {}
+    rows = []
+    for src in man["sources"]:
+        steps = src.get("steps") or []
+        hs = src.get("hosts") or []
+        fl = [f for f in files.values() if urllib.parse.urlsplit(f.get("url", "")).netloc in hs]
+        rl = sum(hosts.get(h, {}).get("rate_limited", 0) for h in hs)
+        if src["id"] == "bls":
+            rl += bls.get("rate_limited", 0)
+        carried = sum(CARRIED.get(st, 0) for st in steps)
+        if src["id"] in S.OWNERS and src["id"] not in on:
+            status = "off"
+        elif src["id"] == "hud_usps":
+            status = "not used"
+        elif src["id"] == "fbi_cde" and not crime_on:
+            status = "not pulled yet"
+        elif steps and all(st in down for st in steps):
+            status = "cached" if carried else "failed"
+        elif rl:
+            status = "rate_limited"
+        elif carried or any(f.get("status") == "cached" for f in fl) or (src["id"] == "bls" and bls.get("fallback")):
+            status = "cached"
+        elif any(f.get("status") == "failed" for f in fl):
+            status = "partial"
+        else:
+            status = "ok"
+        fetched = max([f["fetched_at"] for f in fl if f.get("fetched_at")] or [None], key=lambda x: x or "")
+        as_of = max((AS_OF.get(st) for st in steps if AS_OF.get(st)), key=period_key, default=None)
+        rows.append(dict(src, status=status, as_of=as_of, fetched_at=fetched or (M.NOW.strftime("%Y-%m-%dT%H:%M:00Z")
+                                                                               if status in ("ok", "rate_limited") else None),
+                         carried=carried))
+    built = M.NOW.strftime("%Y-%m-%d %H:%M")
+    (DATA / "sources.json").write_text(json.dumps({"built": built, "checked": man.get("checked"), "sources": rows},
+                                                  indent=1), encoding="utf-8")
+    health = {"built": built, "carry_days": CARRY_DAYS,
+              "sources": {r["id"]: {k: r[k] for k in ("status", "as_of", "fetched_at", "carried")} for r in rows},
+              "bls": bls, "qcew_consistency": M.QCEW_CHECK, "hosts": hosts,
+              "files": {k: {"status": v.get("status"), "fetched_at": v.get("fetched_at")} for k, v in sorted(files.items())},
+              "down_steps": sorted(down)}
+    (DATA / "build_health.json").write_text(json.dumps(health, indent=1), encoding="utf-8")
 
 
 def main():
@@ -1208,6 +1339,7 @@ def main():
         doc["failed"] = failed
         if getattr(g, "suppressed", None):
             doc["suppressed"] = {k: v for k, v in g.suppressed.items() if k not in doc["metrics"] or doc["metrics"][k].get("value") is None}
+        carry_over(doc)
         if holder.get("cmbs"):
             doc["cmbs"] = holder["cmbs"]
         if holder.get("acs5"):
@@ -1216,6 +1348,7 @@ def main():
             doc["sales"], doc["psf_years"] = holder["sales"]["sales"], holder["sales"]["psf_years"]
             doc["sales_through"] = holder["sales"].get("through_by_state")
         steps_with_data.update(step_of(r["source"]) for r in seen.values() if r["value"] is not None)
+        note_as_of(doc)
         log_mark = len(M.LOG)
         peer = "us" if g.level == "us" else ("micro" if getattr(g, "micro", False) else "metro") if g.level == "cbsa" else "county"
         peers[doc["id"]] = peer
@@ -1323,7 +1456,12 @@ def main():
                    | ({step_of(M.METRICS[k][2]) for k in ("unemp", "job_g1")} - {""}
                       if getattr(M.bls_series, "stats", {}).get("missing") else set())),
             "notes": [n for n in M.LOG if not any(c.label in n for c in geos)][-200:]}
+    meta["cached"] = {k: v for k, v in CARRIED.items() if k}
     (DATA / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
+    try:
+        write_sources_and_health(set(meta["down"]), bool(cr and cr.last))
+    except Exception as e:  # noqa: BLE001
+        M.log(f"Build health: failed ({e})")
     (HERE / "build_log.txt").write_text("\n".join(M.LOG), encoding="utf-8")
     print(f"Done: {len(geos)} locations, {len(search)} search entries, in {time.time() - t0:.0f}s", flush=True)
 

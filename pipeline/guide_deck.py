@@ -1146,6 +1146,28 @@ def build(meta, page, app, examples, out):
     return d.n, missing_guide
 
 
+def check_snapshot(meta, examples, out):
+    """The deck must describe the same build as the published JSON: its snapshot id (meta.json 'built') is printed on
+    the title slide, the worked-example pages come from that same build, and the figure count matches meta.json."""
+    problems = []
+    built = meta.get("built") or ""
+    if not built:
+        return problems  # built from the code, not from a data snapshot
+    for lid, doc in examples.items():
+        if doc.get("built") and doc["built"] != built:
+            problems.append(f"example page {lid} is from build {doc['built']}, not {built}")
+    try:
+        from pptx import Presentation
+        text = "\n".join(sh.text_frame.text for sl in Presentation(str(out)).slides for sh in sl.shapes if sh.has_text_frame)
+    except Exception as e:  # noqa: BLE001
+        return problems + [f"could not re-open the deck ({e})"]
+    if built not in text:
+        problems.append(f"snapshot id {built} is not printed in the deck")
+    if f"{len(meta['metrics'])} figures" not in text:
+        problems.append(f"the deck's figure count does not match meta.json ({len(meta['metrics'])})")
+    return problems
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", default=str(SITE / "data"), help="folder with meta.json and loc/ (default: site/data)")
@@ -1166,6 +1188,11 @@ def main():
     app = read_app_rules(SITE / "app.js")
     n, missing = build(meta, page, app, examples, Path(a.out))
     print(f"User guide: {n} slides written to {a.out}")
+    problems = check_snapshot(meta, examples, Path(a.out))
+    for x in problems:
+        print("User guide check: " + x)
+    if problems:
+        sys.exit(1)  # the workflow step is continue-on-error: this flags the deck without holding up the site
     if missing:
         print("User guide: these figures have no plain-English entry in guide_deck.GUIDE yet (described from their label): "
               + ", ".join(missing))

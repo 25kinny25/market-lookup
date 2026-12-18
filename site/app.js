@@ -4,6 +4,7 @@
   let columns = []; // location documents shown as columns; the US is always added last
   let meta = null, us = null, timer = null, active = -1, context = "";
   let lens = "Overview";
+  let sourceList = null; // data/sources.json: the source manifest with this build's status
   const PEER_WORD = { metro: "metros", micro: "micro areas", county: "counties", place: "towns", zcta: "ZIPs" };
   const small = (d) => !!d && (d.level === "place" || d.level === "zcta"); // towns and ZIPs borrow county figures
   const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 14) ? 0 : (n % 10 < 4 ? n % 10 : 0)] || "th");
@@ -109,6 +110,38 @@
     if (small(doc)) return { cls: "", text: "—", title: "Published only for counties and metros. See the county column for this figure." };
     return { cls: "", text: "—", title: "Not published for this geography (or suppressed for privacy)" };
   }
+
+  // the same status words on the page, in the CSV, the one-pager and the chart
+  const isCached = (v) => !!(v && v.status === "cached");
+  const cachedTitle = (v) => `Cached: the source failed in the last refresh, so this figure is kept from the build of ${String(v.cached_since || "").slice(0, 10)}`;
+  function statusText(k, doc) {
+    const v = doc && doc.metrics[k];
+    if (v && v.value != null) return isCached(v) ? "Cached" : "";
+    const m = missing(k, doc);
+    return m.text !== "—" ? m.text : small(doc) ? "Not published for ZIPs or towns (see county)" : "Not published";
+  }
+  // newest year in a period label; a verdict whose inputs are 2+ years apart gets a vintage-gap warning
+  const yearOf = (p) => { const ys = String(p || "").match(/(19|20)\d\d/g); return ys ? Math.max(...ys.map(Number)) : null; };
+  function vintageGap(periods) {
+    const ys = periods.map(yearOf).filter((y) => y != null);
+    if (ys.length < 2) return "";
+    const lo = Math.min(...ys), hi = Math.max(...ys);
+    return hi - lo >= 3 ? `These inputs run from ${lo} to ${hi}, so older figures may not reflect current conditions.` : "";
+  }
+  // how a ZIP maps to its county, on the scorecard, in the CSV and on the one-pager
+  const geoBasis = (d) => {
+    const g = d && d.geo_basis;
+    if (!g) return "";
+    return `${short(d)} is ${g.share}% in ${g.county_name} (by ${g.how})${g.others && g.others.length ? "; also in " + g.others.map((o) => `${o[1]} (${o[2]}%)`).join(", ") : ""}. Inputs not published for ZIP codes use ${g.county_name} figures and are labelled where used.`;
+  };
+  // what free public data can't stand in for, by property type
+  const PROXY = {
+    Office: "Not an underwriting proxy: nothing here measures office vacancy (direct or sublease), asking rents, concessions or building class. Use broker reports or CoStar for those.",
+    "Medical office": "Not an underwriting proxy: no medical office vacancy, rents or health-system leasing here; health jobs and an older population are demand signals only.",
+    Retail: "Not an underwriting proxy: nothing here on co-tenancy, anchor health, tenant sales per square foot or trade-area overlap.",
+    Industrial: "Not an underwriting proxy: nothing here on clear heights, loading, power, drayage distance to ports or rail, or industrial vacancy.",
+    Multifamily: "Not an underwriting proxy: rents here are area-wide asking-rent indices, not a property's rent roll, concessions or unit mix.",
+  };
 
   // ---------- takeaways: plain sentences built only from the numbers on the page
   function takeaways(d) {
@@ -228,7 +261,8 @@
         p = j === "good" ? 67 : j === "bad" ? 33 : 50; how = j === "good" ? "better than the US" : j === "bad" ? "weaker than the US" : "in line with the US";
       }
       if (p == null) return null;
-      return { k, v: v.value, p, how, from: x === d ? "" : short(x), peer: x.peer, period: v.period };
+      return { k, v: v.value, p, how, from: x === d ? "" : short(x), peer: x.peer, period: v.period, cached: isCached(v),
+        source: v.source || meta.metrics[k].source, page: v.page || meta.metrics[k].page };
     }
     return null;
   }
@@ -260,12 +294,19 @@
     const srcs = [...new Set(borrowed.map((x) => x.from))].join(" and ");
     const basis = !borrowed.length ? "" : allBorrowed ? `; based on ${srcs} figures, as none of these inputs is published for this ${d.level === "zcta" ? "ZIP" : "town"}`
       : `; ${borrowed.length} of ${r.got.length} inputs use ${srcs} figures`;
-    const ins = r.got.map((x) => `${lcLabel(x.k)} ${fmt(x.k, x.v)}${x.from ? " (" + x.from + ")" : ""}, ${x.how}`);
+    const ins = r.got.map((x) => `${lcLabel(x.k)} ${fmt(x.k, x.v)}${x.from ? " (" + x.from + ")" : ""}, ${x.how}, as of ${asOf(x.period)}${x.cached ? " (cached)" : ""}`);
+    const src = [...new Map(r.got.map((x) => [x.source, x.page])).entries()];
     return { text: `${lensName === "Overview" ? "Overall" : lensName}: ${word}${r.score != null ? ` (score ${Math.round(r.score)} of 100${basis})` : ""}.`, inputs: ins,
-      miss: r.miss.filter((k) => meta.metrics[k]).map(labelOf), score: r.score };
+      miss: r.miss.filter((k) => meta.metrics[k]).map(labelOf), score: r.score, gap: vintageGap(r.got.map((x) => x.period)), src };
   }
-  function flags(d, backups) {
+  function flags(d, backups, vd) {
     const out = [];
+    const gb = geoBasis(d);
+    if (gb) out.push(["geo", gb]);
+    if (vd && vd.gap) out.push(["vintage", vd.gap]);
+    const cached = Object.keys(d.metrics).filter((k) => isCached(d.metrics[k]) && meta.metrics[k]);
+    if (cached.length) out.push(["cached", `${cached.length} figure${cached.length > 1 ? "s" : ""} here (${cached.slice(0, 3).map(labelOf).join("; ")}${cached.length > 3 ? "; …" : ""}) come from the previous refresh because the source failed this time. Their "As of" cells say "cached".`]);
+    if (lens !== "Overview" && PROXY[lens]) out.push(["proxy", PROXY[lens]]);
     const [fs, ffrom] = pickVal(d, "fed_jobs_share", backups);
     const ufs = us && us.metrics.fed_jobs_share ? us.metrics.fed_jobs_share.value : null;
     if (fs != null && ufs && fs >= 2 * ufs) out.push(["risk", `High federal job share: ${fs.toFixed(1)}% of jobs${ffrom ? " (" + ffrom + ")" : ""}, ${(fs / ufs).toFixed(1)}x the US. Not scored as good or bad, but a risk if federal hiring or leasing is cut.`]);
@@ -309,7 +350,7 @@
       const r = scoreSet(d, S.inputs, backups, S.dir);
       const bd = band(r.score);
       const word = r.score == null ? "Not enough data" : S.words[bd === "good" ? 0 : bd === "mid" ? 1 : 2];
-      const tipText = `${S.name}: ${S.tip}.\n` + (r.got.length ? r.got.map((x) => `• ${labelOf(x.k)}: ${fmt(x.k, x.v)}${x.from ? " (" + x.from + ")" : ""}, ${x.how}`).join("\n") : "") +
+      const tipText = `${S.name}: ${S.tip}. Each input counts equally${r.got.length ? ` (1/${r.got.length} each)` : ""}.\n` + (r.got.length ? r.got.map((x) => `• ${labelOf(x.k)}: ${fmt(x.k, x.v)}${x.from ? " (" + x.from + ")" : ""}, ${x.how} → ${Math.round(x.p)}`).join("\n") : "") +
         (r.miss.length ? `\nMissing: ${r.miss.filter((k) => meta.metrics[k]).map(labelOf).join("; ")}` : "");
       return el("div", { class: "score " + bd, title: tipText, tabindex: "0" },
         el("span", { class: "s-name", text: S.name }),
@@ -319,6 +360,16 @@
         el("span", { class: "s-n", text: `${r.got.length} of ${S.inputs.length} inputs` + (r.miss.filter((k) => meta.metrics[k]).length
           ? `; missing: ${r.miss.filter((k) => meta.metrics[k]).map(labelOf).join("; ")}` : "") }));
     }));
+  }
+  // the parts of each score, readable without hovering (phones): input, value, its 0-100 part, equal weights
+  function scoreDetail(d, backups) {
+    const items = SCORES.map((S) => {
+      const r = scoreSet(d, S.inputs, backups, S.dir);
+      const parts = r.got.map((x) => `${labelOf(x.k)} ${fmt(x.k, x.v)}${x.from ? " (" + x.from + ")" : ""} → ${Math.round(x.p)}`);
+      return el("li", { text: `${S.name}: ${r.score == null ? "not scored (needs 2 inputs)" : Math.round(r.score)}${parts.length ? " = average of " + parts.join("; ") : ""}${r.miss.filter((k) => meta.metrics[k]).length ? ". Left out (no data, not counted as 0): " + r.miss.filter((k) => meta.metrics[k]).map(labelOf).join("; ") : ""}.` });
+    });
+    return el("details", { class: "sdet small" }, el("summary", { text: "How these scores were worked out" }),
+      el("ul", {}, ...items), el("p", { class: "muted", text: "Each input is where the place ranks among the same kind of place (0 = weakest, 100 = strongest), all weighted equally." }));
   }
   function renderTakeaways() {
     const places = columns.filter((c) => c.level !== "us");
@@ -331,12 +382,15 @@
       const backups = backupsOf(d);
       const vd = verdict(d, lens, backups);
       const lines = lens === "Overview" ? takeaways(d).slice(0, 4) : lensLines(d, lens, backups);
-      const fl = flags(d, backups);
+      const fl = flags(d, backups, vd);
       return el("div", { class: "tk-one" },
         places.length > 1 ? el("h3", { text: short(d) }) : null,
         scoreBoxes(d, backups),
+        scoreDetail(d, backups),
         el("p", { class: "verdict" }, el("strong", { text: vd.text }), " ",
-          el("span", { class: "muted small", text: (vd.inputs.length ? "Inputs: " + vd.inputs.join("; ") + "." : "") + (vd.miss.length ? " Missing: " + vd.miss.join("; ") + "." : "") })),
+          el("span", { class: "muted small", text: (vd.inputs.length ? "Inputs: " + vd.inputs.join("; ") + "." : "") + (vd.miss.length ? " Missing: " + vd.miss.join("; ") + "." : "") }),
+          vd.src.length ? el("span", { class: "muted small vsrc" }, " Sources: ", ...vd.src.flatMap(([n, u], i) => [i ? "; " : "",
+            u ? el("a", { href: u, target: "_blank", rel: "noopener noreferrer", text: n }) : n]), ".") : null),
         fl.length ? el("ul", { class: "flags" }, ...fl.map(([c, t]) => el("li", { class: "flag " + c, text: t }))) : null,
         el("ul", {}, ...lines.map((t) => el("li", { text: t }))));
     }));
@@ -750,8 +804,9 @@
           const dir = j ? (v.value > ((us.metrics[k] || {}).value ?? 0) ? " hi" : " lo") : "";
           const td = el("td", { class: "num" + (c === us ? " us" : "") + (has ? "" : " blank " + miss.cls) + (j ? " " + j : ""), "data-label": short(c) },
             has ? el("span", { class: "v" + dir, text: fmt(k, v.value) }) : miss.text);
-          td.title = has ? `${v.period} · ${v.source}` + (j ? (j === "good" ? " · better than the US" : " · weaker than the US") : "") : miss.title;
+          td.title = has ? `${v.period} · ${v.source}` + (j ? (j === "good" ? " · better than the US" : " · weaker than the US") : "") + (isCached(v) ? " · " + cachedTitle(v) : "") : miss.title;
           if (has && v.rank && c !== us) td.append(el("span", { class: "rk", text: `${ordinal(v.rank)} of ${v.of.toLocaleString("en-US")}` }));
+          if (isCached(v)) { td.classList.add("cached"); td.append(el("span", { class: "rk", text: "cached" })); }
           tr.append(td);
         }
         if (single) {
@@ -953,9 +1008,9 @@
       const [v, from, per, x] = pickVal(d, k, backups);
       const isSize = ["thousands", "thousand", "count", "thousand sq ft"].includes(unitOf(k));
       const uv = !isSize && us && us.metrics[k] ? us.metrics[k].value : null;
-      rows.push({ k, v, from, per, src: x.metrics[k].source || meta.metrics[k].source, uv });
+      rows.push({ k, v, from, per, src: x.metrics[k].source || meta.metrics[k].source, uv, cached: isCached(x.metrics[k]) });
     }
-    const fl = flags(d, backups);
+    const fl = flags(d, backups, vd);
     const lagRows = rows.filter((r) => lagged(r.per)).map((r) => labelOf(r.k));
     const caveats = [
       "Rule-based, not a recommendation: scores rank each figure against the same kind of place (percentiles), and the verdict averages its inputs. Nothing is added that isn't in the public data.",
@@ -975,7 +1030,7 @@
         el("thead", {}, el("tr", {}, el("th", { text: "Key figure" }), el("th", { class: "num", text: short(d) }), el("th", { class: "num", text: "US" }), el("th", { text: "As of" }), el("th", { text: "Source" }))),
         el("tbody", {}, ...rows.map((r) => el("tr", {}, el("th", { scope: "row", text: labelOf(r.k) + (r.from ? ` (${r.from})` : "") }),
           el("td", { class: "num", text: fmt(r.k, r.v) }), el("td", { class: "num", text: r.uv != null ? fmt(r.k, r.uv) : "—" }),
-          el("td", { text: asOf(r.per) + (lagged(r.per) ? " (lagged)" : "") }), el("td", { text: r.src }))))),
+          el("td", { text: asOf(r.per) + (lagged(r.per) ? " (lagged)" : "") + (r.cached ? " (cached)" : "") }), el("td", { text: r.src }))))),
       el("h2", { text: "Caveats" }),
       el("ul", {}, ...caveats.map((t) => el("li", { text: t }))));
     return one;
@@ -1018,7 +1073,9 @@
       return Number(v.toFixed(d));
     };
     const rows = [["Market lookup export"], ["Places: " + cols.map(short).join("; ")],
-      [`Data refreshed ${meta.built} UTC. Exported ${new Date().toISOString().slice(0, 10)}.`], [location.href], []];
+      [`Data refreshed ${meta.built} UTC. Exported ${new Date().toISOString().slice(0, 10)}.`], [location.href],
+      ...cols.filter((c) => c.geo_basis).map((c) => ["Geography: " + geoBasis(c)]),
+      ["A blank number has its reason in the 'as of' cell: Not reliable (suppressed or incomplete reporting), Source failed, Source down, or Not published."], []];
     rows.push(["Section", "Measure", "Unit", ...cols.flatMap((c) => [short(c), short(c) + ": as of"]), "Source", "Source link"]);
     const done = new Set();
     const order = (meta.sections || []).map((sec) => [sec[0] ?? sec.name, sec[1] ?? sec.keys]);
@@ -1030,7 +1087,7 @@
         const m = meta.metrics[k] || {};
         const first = cols.map((c) => c.metrics[k]).find((v) => v && v.value != null) || {};
         rows.push([secName, m.label || k, UNIT[m.unit] || m.unit || "",
-          ...cols.flatMap((c) => { const v = c.metrics[k]; return v && v.value != null ? [num(k, v.value), v.period || ""] : ["", ""]; }),
+          ...cols.flatMap((c) => { const v = c.metrics[k]; return v && v.value != null ? [num(k, v.value), (v.period || "") + (isCached(v) ? ` (cached from ${String(v.cached_since || "").slice(0, 10)}: source failed)` : "")] : ["", statusText(k, c)]; }),
           first.source || m.source || "", first.page || ""]);
       }
     }
@@ -1045,6 +1102,10 @@
     if (sales.length) {
       rows.push([], ["Largest property sales, last 24 months (state tax rolls)"],
         ["Place", "Sale date", "Address", "City", "State", "Type", "Price (dollars)", "Building sq ft", "Dollars per sq ft", "Record link"], ...sales);
+    }
+    if (sourceList && sourceList.sources) {
+      rows.push([], ["Sources and terms (from the site's source manifest; status is for this refresh)"], ["Source", "Publisher", "Terms", "Status", "Latest period", "Link"],
+        ...sourceList.sources.filter((x) => !["not used"].includes(x.status)).map((x) => [x.name, x.publisher, x.licence, x.status, x.as_of || "", x.url]));
     }
     const cell = (x) => (typeof x === "number" ? String(x) : `"${String(x ?? "").replace(/"/g, '""')}"`);
     const csv = "\ufeff" + rows.map((r) => r.map(cell).join(",")).join("\r\n");  // BOM so Excel reads accents and dashes
@@ -1175,7 +1236,8 @@
     const close = el("button", { type: "button", text: "Close" });
     close.addEventListener("click", () => { box.hidden = true; box.replaceChildren(); });
     const span = series.map((s) => s.pts[0][2].slice(0, 7)).sort()[0] + " to " + series.map((s) => s.pts[s.pts.length - 1][2].slice(0, 7)).sort().pop();
-    const caption = el("p", { class: "muted small", text: `${g.label}${chartState.index ? `, indexed to 100 in ${Math.floor(baseX)}` : ""}. ${span}. Source: ${g.src}. US shown dashed. Annual series are plotted at mid-year.` });
+    const none = [...columns, us].filter((c) => c && !series.some((x) => x.doc === c)).map((c) => `${c === us ? "US" : short(c)} (${Object.keys(c.failed || {}).length ? "source failed in the last refresh" : "not published for this place"})`);
+    const caption = el("p", { class: "muted small", text: `${g.label}${chartState.index ? `, indexed to 100 in ${Math.floor(baseX)}` : ""}. ${span}. Source: ${g.src}. US shown dashed. Annual series are plotted at mid-year.${none.length ? " No line for " + none.join("; ") + "." : ""}` });
     box.hidden = false;
     box.replaceChildren(
       el("div", { class: "chart-controls" }, el("label", {}, "Measure ", pick), el("label", { class: "toggle", title: "Counts like population and jobs start indexed, so places of different sizes share one scale" }, idx, " Index to 100 (compare growth, not size)"), png, copy, close),
@@ -1243,6 +1305,17 @@
     scored.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || (b.r.m.pop_k || 0) - (a.r.m.pop_k || 0));
     return { keys, scored, need, dirOf, sz, shrunk: Object.keys(shrunk), med };
   }
+  // data completeness for one screener row: measures used, suppressed or cached inputs, thin CMBS sample
+  function coverage(x, keys) {
+    const bits = [];
+    if (x.n < keys.length) bits.push(`${x.n} of ${keys.length} measures`);
+    const sup = (x.r.x || []).filter((k) => keys.includes(k) || /^crime_|_jobs/.test(k));
+    if (sup.length) bits.push(`${sup.length} suppressed`);
+    const cached = (x.r.c || []).filter((k) => keys.includes(k));
+    if (cached.length) bits.push(`${cached.length} cached`);
+    if (keys.some((k) => k.startsWith("cmbs_")) && x.r.m.cmbs_n != null && x.r.m.cmbs_n < 5) bits.push(`thin CMBS sample (${x.r.m.cmbs_n} properties)`);
+    return bits.length ? "Coverage: " + bits.join(", ") : "";
+  }
   async function openIds(ids) {
     const docs = (await Promise.all(ids.map((id) => DataAPI.location(id).catch(() => null)))).filter(Boolean);
     if (!docs.length) return;
@@ -1271,15 +1344,18 @@
   }
   async function runScreen() {
     const st = $("#sc-state").value, type = $("#sc-type").value, level = $("#sc-level").value, min = +$("#sc-min").value;
+    const inc = ($("#sc-inc") && $("#sc-inc").value) || "";
+    const [incLo, incHi] = inc ? inc.split("-").map((x) => +x * 1000) : [null, null];
     const out = $("#sc-out");
     if (!st) { out.replaceChildren(el("p", { class: "muted small", text: "Choose a state first." })); return; }
-    try { localStorage.setItem("screen", JSON.stringify({ "sc-state": st, "sc-type": type, "sc-level": level, "sc-min": String(min) })); } catch (_) {}
+    try { localStorage.setItem("screen", JSON.stringify({ "sc-state": st, "sc-type": type, "sc-level": level, "sc-min": String(min), "sc-inc": inc })); } catch (_) {}
     out.replaceChildren(el("p", { class: "muted small", text: "Loading…" }));
     let data;
     try { data = await DataAPI.screen(st); } catch (_) { out.replaceChildren(el("p", { class: "muted small", text: "No screening data for this state in this build." })); return; }
     const szs = SIZE[type] || SIZE.Retail, base = +$("#sc-base").value || 0;
     // the minimum base applies to places that publish the size measure (towns have no job counts, so they use population only)
-    const rows = data.rows.filter((r) => r.l === level && (r.m.pop_k || 0) >= min && (sizeOf(r, szs) == null ? level === "place" || !base : sizeOf(r, szs) >= base));
+    const rows = data.rows.filter((r) => r.l === level && (r.m.pop_k || 0) >= min && (sizeOf(r, szs) == null ? level === "place" || !base : sizeOf(r, szs) >= base)
+      && (incLo == null || (r.m.med_hhi != null && r.m.med_hhi >= incLo && r.m.med_hhi < incHi)));
     const word = SC_LEVEL_WORD[level];
     if (rows.length < 3) { out.replaceChildren(el("p", { class: "muted small", text: `Only ${rows.length} ${word} in ${STATE_NAME[st]} match. Lower the minimum population or pick another level.` })); return; }
     const { keys, scored, need, dirOf, sz, shrunk, med } = screenScore(rows, type);
@@ -1299,7 +1375,8 @@
         return el("tr", {},
           el("td", { class: "num", "data-label": "Rank", text: rank.get(x) == null ? "—" : String(rank.get(x)) }),
           el("th", { scope: "row" }, x.r.n.replace(/ (metro|micro) area$/i, "").replace(/, [A-Z]{2}$/, ""),
-            x.size != null && x.size < sz.small ? el("span", { class: "smallmkt", title: `Under ${sz.small},000 ${sz.word}: a few openings or closings move the growth rates a lot`, text: "small market, lower confidence" }) : ""),
+            x.size != null && x.size < sz.small ? el("span", { class: "smallmkt", title: `Under ${sz.small},000 ${sz.word}: a few openings or closings move the growth rates a lot`, text: "small market, lower confidence" }) : "",
+            coverage(x, keys) ? el("span", { class: "cov", text: coverage(x, keys) }) : ""),
           el("td", { class: "num", "data-label": "Population", text: x.r.m.pop_k != null ? fmt("pop_k", x.r.m.pop_k) : "—" }),
           sz.k !== "pop_k" ? el("td", { class: "num", "data-label": sz.word, text: x.size != null ? (x.size >= 1000 ? (x.size / 1000).toFixed(2) + "M" : x.size.toFixed(1) + "K") : "—" }) : null,
           el("td", { class: "num fit", "data-label": "Fit", title: `Based on ${x.n} of ${keys.length} measures` },
@@ -1322,15 +1399,16 @@
       const dl = el("button", { type: "button", text: "Download this list (CSV)" });
       dl.addEventListener("click", () => {
         const lines = [[`${type} fit: ${word} in ${STATE_NAME[st]}, data refreshed ${meta.built} UTC`], [],
-          ["Rank", "Place", "Population (thousands)", `Size: ${sz.word} (thousands)`, "Fit score (0-100)", "Measures used", ...keys.map((k) => meta.metrics[k].label)],
+          ["Rank", "Place", "Population (thousands)", `Size: ${sz.word} (thousands)`, "Fit score (0-100)", "Measures used", "Coverage notes", ...keys.map((k) => meta.metrics[k].label)],
           ...scored.map((x, i) => [x.score == null ? "" : i + 1, x.r.n, x.r.m.pop_k ?? "", x.size ?? "", x.score == null ? "" : Math.round(x.score), x.n,
+            [coverage(x, keys).replace(/^Coverage: /, ""), x.size != null && x.size < sz.small ? "small market, lower confidence" : ""].filter(Boolean).join("; "),
             ...keys.map((k) => (x.r.m[k] ?? "") + ((x.r.b || []).includes(k) ? " (county)" : ""))])];
         const csv = "\ufeff" + lines.map((r) => r.map((v) => (typeof v === "number" ? String(v) : `"${String(v).replace(/"/g, '""')}"`)).join(",")).join("\r\n");
         const a = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })), download: `screen_${st}_${type.replace(/\W+/g, "_")}_${word}.csv` });
         document.body.append(a); a.click(); a.remove();
       });
       out.replaceChildren(
-        el("p", { class: "small", text: `${scored.length} ${word} in ${STATE_NAME[st]}${min ? ` with ${min},000+ residents` : ""}${base && level !== "place" ? ` and ${base},000+ ${sz.word}` : ""}, ranked for ${type.toLowerCase()}. Click a column heading to sort.` }),
+        el("p", { class: "small", text: `${scored.length} ${word} in ${STATE_NAME[st]}${min ? ` with ${min},000+ residents` : ""}${inc ? `, median household income ${$("#sc-inc").selectedOptions[0].text}` : ""}${base && level !== "place" ? ` and ${base},000+ ${sz.word}` : ""}, ranked for ${type.toLowerCase()}. Click a column heading to sort.` }),
         el("div", { class: "tablewrap" }, el("table", { class: "loans screen" },
           el("thead", {}, el("tr", {}, el("th", { class: "num", text: "#" }), el("th", { text: "Place" }), sortTh("pop_k", "Population"),
             sz.k !== "pop_k" ? sortTh("size", sz.word.replace(/^./, (c) => c.toUpperCase())) : null,
@@ -1340,6 +1418,19 @@
         el("p", { class: "muted small", text: `Fit is the average of where each place falls within this list (0 = weakest, 100 = strongest) on: ${keys.map((k) => `${meta.metrics[k].label} (${dirOf(k) > 0 ? "higher is better" : "lower is better"})`).join("; ")}. A place needs at least ${need} of these to get a score.${shrunk.length ? ` Growth rates from small bases swing widely, so before ranking each growth rate is pulled toward the list average in proportion to size (${sz.word}; weight = size / (size + the list's median, ${med.toFixed(1)}K)); the table shows the actual figures.` : ""} Towns use their county's figure where the town has none (shown in italics), so towns in one county differ only on town-level figures. Rule-based screen, not a recommendation: it ranks only within this list, and the figures' periods are on each place's page.` }));
     };
     draw();
+  }
+
+  // footer source list, from the same manifest the CSV export uses
+  function renderSources() {
+    const box = $("#srclist");
+    if (!box || !sourceList || !sourceList.sources) return;
+    const used = sourceList.sources.filter((x) => !["off", "not used"].includes(x.status));
+    const off = sourceList.sources.filter((x) => x.status === "off");
+    const note = { cached: "cached", failed: "failed", rate_limited: "rate limited, cached", partial: "partly cached", "not pulled yet": "not pulled yet" };
+    box.replaceChildren("Sources: ", ...used.flatMap((x, i) => [i ? "; " : "",
+      el("a", { href: x.url, target: "_blank", rel: "noopener noreferrer", title: `${x.publisher}. Terms: ${x.licence}${x.as_of ? ". Latest period: " + x.as_of : ""}`, text: x.name }),
+      note[x.status] ? ` (${note[x.status]} this refresh)` : ""]), ".",
+      off.length ? ` Switched off pending licence sign-off: ${off.map((x) => x.name).join(", ")}.` : "");
   }
 
   // ---------- start
@@ -1355,6 +1446,7 @@
     const built = `Data last refreshed ${meta.built}.`;
     $("#built").textContent = built;
     DataAPI.preload && DataAPI.preload();
+    DataAPI.sources && DataAPI.sources().then((x) => { sourceList = x; renderSources(); });
     renderBlind();
     for (const ex of ["Annapolis, MD", "Towson, MD", "Raleigh, NC", "Charleston, SC", "Trenton, NJ"]) {
       const b = el("button", { type: "button", text: ex });

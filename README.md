@@ -18,6 +18,31 @@ government source it came from and shows the period it covers.
   To explain a new metric in plain English, add a line to `GUIDE` in that file; until then it is described from its label.
 * `.github/workflows/refresh.yml` runs the pull every Monday, and whenever you press
   **Run workflow**, then publishes the site on GitHub Pages.
+* `pipeline/sources.json` is the one list of sources: name, publisher, link, terms, whether it may be redistributed,
+  how it is switched on, and the hosts it reads. Each build copies it to `site/data/sources.json` with that build's
+  status for every source; the page footer and the CSV export's "Sources and terms" section read it. Add a source
+  there when you add one to the pipeline (a test checks every entry is complete).
+
+## When a source fails
+
+* Every download retries with exponential backoff plus random jitter, honours a server's `Retry-After`, and counts
+  rate limits per host. Saved files are re-checked with `If-None-Match` (ETag) and `If-Modified-Since`, so an
+  unchanged file is not downloaded again, and are written in one step (never half-written).
+* If a download fails and an older saved copy exists, the older copy is used. The BLS API answers are saved the same
+  way, so a daily-limit refusal uses the last answer instead of dropping figures.
+* If a source still produces nothing for a page, the figure from the last good build is kept for up to 45 days,
+  marked "cached" with its date on the page, in the CSV and on the one-pager. A figure that is now suppressed, or a
+  source that was switched off, is never carried.
+* `site/data/build_health.json` lists, per source: status (ok, cached, rate_limited, partial, failed, off),
+  latest data period (`as_of`) and when its file was fetched (`fetched_at`); plus BLS request counts, per-host
+  retries and rate limits, every saved file's status and the QCEW consistency check.
+* `pipeline/validate.py` checks the built data before it is published: every JSON file parses; meta.json,
+  sources.json and build_health.json are complete; every figure has a value, period and source; page counts are not
+  below a floor or 90% of the last good build; the US page exists; Hunt Valley, MD resolves to ZIP 21030; and no API
+  key pattern appears. Any failure stops the workflow before the upload, so the previous site stays live.
+* Tests (`tests/`, run by `.github/workflows/tests.yml` on every push, with no API calls): fallback and validation,
+  QCEW suppression and same-county year-over-year maths, ZIP-to-county labelling and Hunt Valley, and a browser test
+  that the page, CSV, one-pager and chart show the same numbers and status words for the same JSON.
 
 ## One-time setup
 
@@ -49,11 +74,12 @@ You don't need to change anything else on the site.
 
 ## Company data and its terms
 
-Zillow Research, the Redfin Data Center and Apartment List publish free national files, and the
-pipeline reads them directly (`pipeline/market_sources.py`). Every figure is labelled with its
-source. Redfin's download page says its data is for non-commercial use with attribution. Check
-that this fits how you use the site. To leave all three out, set the repository variable or
-environment variable `COMPANY_SOURCES=off`.
+Zillow Research, the Redfin Data Center and Apartment List publish free national files
+(`pipeline/market_sources.py`). Only Zillow is on by default ("free for public use", attribution required).
+Redfin's data is for non-commercial use with attribution, and Apartment List's site terms allow personal,
+non-commercial use only with no data licence, so both are off until someone signs off that this use fits. The
+repository variable `COMPANY_SOURCES` controls them: empty or `on` = Zillow only; `off` = none; `all`; or a list such
+as `zillow,redfin`. Realtor.com figures come through FRED and are cited as Realtor.com, as FRED's terms ask.
 
 GSA's lease inventory (federal government leases, with square footage and expiry dates) comes from
 data.gov and is refreshed weekly. Each lease is placed in a county using its city name.
@@ -68,8 +94,13 @@ data.gov and is refreshed weekly. Each lease is placed in a county using its cit
 - **Population growth** from the Census yearly estimates and from the ACS survey (towns without estimates, ZIPs) are
   separate rows, never mixed in one row.
 - **Scores and verdicts** (Demand, Supply, Pricing, Risk and the property-type verdict) average where each input falls
-  among the same kind of place (percentile: 60+ favourable, 40-60 middle, under 40 unfavourable). Towns and ZIPs use
-  their county's figure where they have none, labelled. Rule-based, not a recommendation.
+  among the same kind of place (percentile: 60+ favourable, 40-60 middle, under 40 unfavourable). Every input has the
+  same weight. A missing input is left out, never counted as 0, and a score needs at least 2 inputs. An input with no
+  percentile counts 67 if better than the US, 50 if in line, 33 if weaker. The page lists each score's parts ("How these
+  scores were worked out"). Towns and ZIPs use their county's figure where they have none, labelled, and a ZIP's page
+  says how it maps to its county. Verdict inputs show their "as of" period and source links; inputs three or more years
+  apart get a vintage-gap warning. Rule-based, not a recommendation, and not an underwriting proxy (each property type
+  says what it leaves out).
 - **Peers**: the same kind of place within 2x the population and with a similar office-job share, from the same state
   first, then the same Census division, then the US; each pick lists its reason.
 - **ZIP pages**: ACS 5-year and Zillow figures by ZIP (ZIPs with 1,000+ residents), opened next to the main county
@@ -77,9 +108,14 @@ data.gov and is refreshed weekly. Each lease is placed in a county using its cit
   metro. ZIP Business Patterns (establishments by industry, 5-year change) are by USPS ZIP code, which can differ
   slightly from the Census ZIP area.
 - **Places that aren't Census towns** (e.g. Hunt Valley, MD) come from the USGS names file; a search for one points
-  to the nearest ZIP and town by straight-line distance.
-- **Screener**: a minimum base per property type (office-using jobs for office), and growth rates from small bases
-  are pulled toward the list average in proportion to size before ranking.
+  to the nearest ZIP and town by straight-line distance. A short curated list (`zips.CURATED`) covers common names
+  whose nearest ZIP would be wrong, such as Hunt Valley, MD (ZIP 21030, Baltimore County).
+- **Screener**: a minimum base per property type (office-using jobs for office), optional median household income
+  band, and growth rates from small bases are pulled toward the list average in proportion to size before ranking.
+  Each row notes its coverage (measures used, suppressed or cached inputs, a thin CMBS sample) and small markets.
+- **QCEW roll-ups**: a metro's year-over-year change uses the metro's own BLS file only when its boundary matches today's
+  in every year; otherwise the same set of today's counties in every year. A build-time guard skips any comparison
+  whose county set differs between years and reports it in build_health.json.
 
 ## Known gaps
 

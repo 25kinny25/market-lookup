@@ -148,6 +148,8 @@ window.DataAPI = (function () {
         return { name: n.replace(/\b\w/g, (c) => c.toUpperCase()) + ", " + st.toUpperCase(), zip: r[0], county: r[1], countyName: nameOf(r[1]), town: r[2], townName: r[3], miles: r[4], zips: r[5] || [r[0]], curated: !!r[6] };
       });
     },
+    // the source manifest with this build's status (footer, CSV "Sources" section); null if the build predates it
+    sources() { if (!this._src) this._src = getJSON(`${CONFIG.base}/sources.json`).catch(() => null); return this._src; },
     screen(st) { return getJSON(st ? `${CONFIG.base}/screen/${st}.json` : `${CONFIG.base}/screen/index.json`); },
     async location(id) {
       if (!cache.has(id)) cache.set(id, getJSON(live ? `${CONFIG.base}/location/${id}` : `${CONFIG.base}/loc/${id}.json`).catch((e) => { cache.delete(id); throw e; }));
