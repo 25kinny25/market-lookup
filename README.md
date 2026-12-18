@@ -78,6 +78,26 @@ The loader needs only three columns, matched in any letter case: `GEOID` (11-dig
 addresses) and `BUS_VAC` (vacant business addresses). Areas with fewer than 200 business addresses are left out.
 HUD's terms say the data may not be resold; check them before putting it on a public site.
 
+## Methods worth knowing
+
+- **Hidden (suppressed) industry data.** BLS hides an industry where it would reveal one employer. An industry
+  group's growth compares only cells disclosed in every compared year, on one definition and, for metros, one set of
+  counties in every year. When less than 95% of the place's jobs can be compared that way, the page shows
+  "Not reliable (suppressed data)" instead of a number. A group never falls back to a subset of its industries.
+- **Population growth** from the Census yearly estimates and from the ACS survey (towns without estimates, ZIPs) are
+  separate rows, never mixed in one row.
+- **Scores and verdicts** (Demand, Supply, Pricing, Risk and the property-type verdict) average where each input falls
+  among the same kind of place (percentile: 60+ favourable, 40-60 middle, under 40 unfavourable). Towns and ZIPs use
+  their county's figure where they have none, labelled. Rule-based, not a recommendation.
+- **Peers**: the same kind of place within 2x the population and with a similar office-job share, from the same state
+  first, then the same Census division, then the US; each pick lists its reason.
+- **ZIP pages**: ACS 5-year and Zillow figures by ZIP (ZIPs with 1,000+ residents), opened next to the main county
+  (HUD-USPS crosswalk, by residential addresses) and its metro.
+- **Places that aren't Census towns** (e.g. Hunt Valley, MD) come from the USGS names file; a search for one points
+  to the nearest ZIP and town by straight-line distance.
+- **Screener**: a minimum base per property type (office-using jobs for office), and growth rates from small bases
+  are pulled toward the list average in proportion to size before ranking.
+
 ## Known gaps
 
 The site's "What this doesn't cover" panel lists the gaps, which come from the data itself:

@@ -202,27 +202,31 @@ def build_universe(pop, only=None):
     return geos + [us], county_to_cbsa
 
 
-def place_county_pop():
-    """{(place GEOID, county GEOID): 2020 Census residents} for every place that crosses a county line."""
+def place_county_pop(multi):
+    """{(place GEOID, county GEOID): 2020 Census residents} for towns that cross a county line.
+    multi: {state fips: [5-digit place codes]}. The API takes a list of places (not a wildcard), so ask in batches."""
     out = {}
-    for abbr, (fips, _) in M.STATES.items():
-        u = (f"https://api.census.gov/data/2020/dec/pl?get=P1_001N&for=county%20(or%20part):*&in=state:{fips}%20place:*"
-             + (f"&key={M.KEYS['census']}" if M.KEYS.get("census") else ""))
-        try:
-            body = M.cached(u, f"pl2020_place_county_{fips}.json", 3650)
-        except Exception as e:  # noqa: BLE001
-            M.log(f"Places: 2020 Census place-county counts failed for state {fips}: {M.redact(str(e))[:120]}")
-            body = None
-        if not body:
-            continue
-        try:
-            rows = json.loads(body)
-        except ValueError:
-            continue
-        h = rows[0]
-        for r in rows[1:]:
-            d = dict(zip(h, r))
-            out[(fips + d["place"], fips + d["county (or part)"])] = int(d["P1_001N"] or 0)
+    for fips, codes in sorted(multi.items()):
+        codes = sorted(set(codes))
+        for i in range(0, len(codes), 40):
+            chunk = codes[i:i + 40]
+            u = (f"https://api.census.gov/data/2020/dec/pl?get=P1_001N&for=county%20(or%20part):*&in=state:{fips}%20place:{','.join(chunk)}"
+                 + (f"&key={M.KEYS['census']}" if M.KEYS.get("census") else ""))
+            try:
+                body = M.cached(u, f"pl2020_place_county_{fips}_{i // 40}_{len(chunk)}_{chunk[0]}.json", 3650)
+            except Exception as e:  # noqa: BLE001
+                M.log(f"Places: 2020 Census place-county counts failed for state {fips}: {M.redact(str(e))[:120]}")
+                body = None
+            if not body:
+                continue
+            try:
+                rows = json.loads(body)
+            except ValueError:
+                continue
+            h = rows[0]
+            for r in rows[1:]:
+                d = dict(zip(h, r))
+                out[(fips + d["place"], fips + d["county (or part)"])] = int(d["P1_001N"] or 0)
     M.log(f"Places: 2020 Census counts for {len(out)} place-county parts (used to pick each town's main county)")
     return out
 
@@ -250,7 +254,11 @@ def places_index(county_to_cbsa, cbsa_names, county_names):
                 p["counties"].append(county)
     # a town in several counties takes the county (and that county's metro) holding most of its residents
     # (2020 Census counts by place-county part); the others are listed only as a note, never used for figures
-    share = place_county_pop()
+    multi = {}
+    for key, p in out.items():
+        if len(p["counties"]) > 1:
+            multi.setdefault(key[:2], []).append(key[2:])
+    share = place_county_pop(multi)
     items, seen = [], {}
     for key, p in sorted(out.items(), key=lambda kv: kv[1]["cdp"]):  # incorporated places before CDPs of the same name
         if len(p["counties"]) > 1:
@@ -289,7 +297,7 @@ class BulkACS(M.ACS):
 
     def bulk(self, year, survey, level, variables):
         q = {"for": self.FOR[level]}
-        if level == "place":
+        if level == "place" or (level == "zcta" and year <= 2019):  # ZIPs sat inside states in the API until 2019
             q["in"] = "state:*"
         u = self.url(year, survey, q, variables)
         status, body = M.http(u, timeout=300)
