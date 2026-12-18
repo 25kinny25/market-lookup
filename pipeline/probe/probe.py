@@ -25,3 +25,4 @@ for y in [2015, 2019, 2025]:
         body = get(f"https://data.bls.gov/cew/data/api/{y}/a/industry/{code}.csv")
         rows = [r for r in csv.DictReader(io.StringIO(body)) if r.get("area_fips") in ("24005", "24019", "24001") and r.get("own_code") == "5"] if not body.startswith("ERR") else []
         print("IND", y, code, body[:60] if body.startswith("ERR") else [(r["area_fips"], r["annual_avg_emplvl"], r.get("disclosure_code")) for r in rows])
+# rerun 1797603535

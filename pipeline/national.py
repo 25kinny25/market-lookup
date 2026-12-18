@@ -203,6 +203,27 @@ def build_universe(pop, only=None):
     return geos + [us], county_to_cbsa
 
 
+def place_county_pop():
+    """{(place GEOID, county GEOID): 2020 Census residents} for every place that crosses a county line."""
+    out = {}
+    for abbr, (fips, _) in M.STATES.items():
+        u = (f"https://api.census.gov/data/2020/dec/pl?get=P1_001N&for=county%20(or%20part):*&in=state:{fips}%20place:*"
+             + (f"&key={M.KEYS['census']}" if M.KEYS.get("census") else ""))
+        body = M.cached(u, f"pl2020_place_county_{fips}.json", 3650)
+        if not body:
+            continue
+        try:
+            rows = json.loads(body)
+        except ValueError:
+            continue
+        h = rows[0]
+        for r in rows[1:]:
+            d = dict(zip(h, r))
+            out[(fips + d["place"], fips + d["county (or part)"])] = int(d["P1_001N"] or 0)
+    M.log(f"Places: 2020 Census counts for {len(out)} place-county parts (used to pick each town's main county)")
+    return out
+
+
 def places_index(county_to_cbsa, cbsa_names, county_names):
     """Every town and census-designated place, with the counties and metro it sits in."""
     out = {}
@@ -224,15 +245,29 @@ def places_index(county_to_cbsa, cbsa_names, county_names):
             p = out.setdefault(key, {"name": f"{clean}, {abbr}", "counties": [], "cdp": kind})
             if county not in p["counties"]:
                 p["counties"].append(county)
+    # a town in several counties takes the county (and that county's metro) holding most of its residents
+    # (2020 Census counts by place-county part); the others are listed only as a note, never used for figures
+    share = place_county_pop()
     items, seen = [], {}
     for key, p in sorted(out.items(), key=lambda kv: kv[1]["cdp"]):  # incorporated places before CDPs of the same name
-        cbsas = sorted({county_to_cbsa[c] for c in p["counties"] if c in county_to_cbsa})
+        if len(p["counties"]) > 1:
+            pops = {c: share.get((key, c), 0) for c in p["counties"]}
+            tot = sum(pops.values())
+            p["counties"].sort(key=lambda c: -pops[c])
+            if tot:
+                p["other_counties"] = [(c, round(pops[c] / tot * 100)) for c in p["counties"][1:]]
+            p["counties"] = p["counties"][:1]
+        cbsas = [county_to_cbsa[c] for c in p["counties"] if c in county_to_cbsa]
         go = [f"county-{c}" for c in p["counties"] if c in county_names] + [f"cbsa-{c}" for c in cbsas]
         name = p["name"]
         if name in seen and p["counties"]:  # two places with one name in a state: say which county
             name = f"{name} ({county_names.get(p['counties'][0], '').split(',')[0]})"
         seen[name] = True
-        items.append({"id": f"place-{key}", "name": name, "type": "place", "go": go})
+        item = {"id": f"place-{key}", "name": name, "type": "place", "go": go}
+        if p.get("other_counties"):
+            item["also"] = [f"{county_names.get(c, c)} ({pc}% of residents)" for c, pc in p["other_counties"] if pc >= 1] or \
+                [county_names.get(c, c) for c, _ in p["other_counties"]]
+        items.append(item)
     return items
 
 
@@ -847,6 +882,9 @@ def build_towns(acs, cpi, cm, pr, places, built_ids, rank_pool, peers, pop_vinta
             seen[r["metric"]] = r
         doc = location_json(g, list(seen.values()), list(M.TS), parents=counties + cbsas)
         doc["peer"], doc["failed"], doc["notes"] = "place", {}, []
+        if p.get("also"):
+            doc["also"] = p["also"]
+            doc["notes"].append(f"{name} also extends into {', '.join(p['also'])}. Figures here use its main county only.")
         if cm_list:
             doc["cmbs"] = cm_list
         if sl:

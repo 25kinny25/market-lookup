@@ -9,7 +9,7 @@ on:
     paths: [pipeline/probe/probe.py]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   probe:
@@ -29,7 +29,9 @@ jobs:
           HUD_API_TOKEN:  ${{ secrets.HUD_API_TOKEN }}
           BEA_API_KEY:    ${{ secrets.BEA_API_KEY }}
         run: cd pipeline/probe && python probe.py > probe_out.txt 2>&1 || true
-      - uses: actions/upload-artifact@v6
-        with:
-          name: probe-out
-          path: pipeline/probe/probe_out.txt
+      - name: Save the printout to the probe-output branch (maintenance only; the site never reads it)
+        run: |
+          cp pipeline/probe/probe_out.txt /tmp/probe_out.txt
+          git config user.name "probe" && git config user.email "probe@users.noreply.github.com"
+          git checkout --orphan probe-output && git rm -rfq . && cp /tmp/probe_out.txt probe_out.txt
+          git add probe_out.txt && git commit -qm "probe output" && git push -fq origin probe-output
