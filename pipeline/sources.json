@@ -427,7 +427,7 @@
    "cadence": "monthly",
    "licence": "No data licence published; site terms allow personal, non-commercial use and bar redistribution",
    "redistribution": "unclear",
-   "gate": "COMPANY_SOURCES: OFF by default; needs written permission or a published data licence",
+   "gate": "COMPANY_SOURCES: on by default (site owner signed off Dec 18 2026; the site terms allow personal, non-commercial use only and there is no data licence, so written permission is still advisable)",
    "hosts": [
     "www.apartmentlist.com"
    ]

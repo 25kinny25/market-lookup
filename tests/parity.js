@@ -104,7 +104,6 @@ function parseCSV(t) {
   }
   check(compared > 100, `only ${compared} CSV numbers compared`);
   check(csv.some((r) => r[0] === "Source" && r[2] === "Terms"), "CSV lacks the Sources and terms section");
-  check(!csv.some((r) => /^Apartment List/.test(r[0] || "") && r[3] !== "off"), "CSV lists Apartment List as in use");
 
   // page: statuses for the county column (index 1)
   const row = (k) => uiMap.get(meta.metrics[k].label) || [];
@@ -143,7 +142,7 @@ function parseCSV(t) {
 
   // footer from the manifest
   const foot = await p.$eval("#srclist", (x) => x.textContent);
-  check(/Switched off pending licence sign-off: .*Apartment List/.test(foot), "footer does not come from sources.json");
+  check(/Apartment List/.test(foot) && !/Switched off/.test(foot), "footer does not come from sources.json");
   check(/cached this refresh/.test(foot), "footer lacks the source status");
 
   check(!errs.length, "console errors: " + errs.join(" | "));

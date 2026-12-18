@@ -84,7 +84,7 @@ RANGES = {"zhvi": (60000, 2000000), "zhvi_g1": (-20, 25), "zori": (600, 5000), "
 
 
 OWNERS = {"zillow": ("zhvi", "zori"), "redfin": ("rf_",), "apartmentlist": ("al_",)}
-DEFAULT = {"zillow", "redfin"}  # Redfin on by owner sign-off, Dec 18 2026 (Redfin: non-commercial use, with attribution)
+DEFAULT = {"zillow", "redfin", "apartmentlist"}  # Redfin and Apartment List on by owner sign-off, Dec 18 2026 (see sources.json)
 
 
 def enabled_set():
