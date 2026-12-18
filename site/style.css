@@ -289,7 +289,11 @@ th.sortable.on button { color: var(--accent); }
 
 /* phones: tables become cards (one card per measure, each place on its own line) */
 @media (max-width: 640px) {
-  #sections table, #sections tbody, #sections tr, #sections td, #sections th[scope="row"] { display: block; width: 100%; }
+  #sections .tablewrap { overflow: visible; }
+  #sections table { min-width: 0 !important; table-layout: auto; }
+  #sections table, #sections tbody, #sections tr, #sections td, #sections th[scope="row"], #sections tr.subhead th { display: block; width: 100% !important; min-width: 0 !important; box-sizing: border-box; }
+  #sections td.blank { font-style: normal; }
+  .secnav .jl { display: none; }
   #sections colgroup, #sections thead { display: none; }
   #sections tr { border-bottom: 1px solid var(--line); padding: 8px 4px; }
   #sections tr.subhead { border-bottom: 0; padding-top: 12px; }
@@ -306,7 +310,9 @@ th.sortable.on button { color: var(--accent); }
 .one { display: none; }
 @media print {
   body.print-one > *:not(#one) { display: none !important; }
-  body.print-one #one { display: block !important; font-size: 11px; }
+  body.print-one #one { display: block !important; font-size: 10px; }
+  #one .score { padding: 4px 8px; }
+  #one .verdict { font-size: 11px; }
   #one h1 { font-size: 17px; margin: 0 0 2px; }
   #one h2 { font-size: 13px; margin: 10px 0 4px; }
   #one .scores { grid-template-columns: repeat(4, 1fr); }

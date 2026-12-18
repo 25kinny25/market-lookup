@@ -5,7 +5,7 @@
 window.DataAPI = (function () {
   const CONFIG = Object.assign({ mode: "static", base: "data" }, window.MARKET_CONFIG || {});
   const live = CONFIG.mode === "live";
-  let index = null, indexing = null, meta = null;
+  let index = null, indexing = null, meta = null, zipList = null;
   const cache = new Map();
 
   async function getJSON(url) {
@@ -122,6 +122,8 @@ window.DataAPI = (function () {
       if (live) return getJSON(`${CONFIG.base}/search?q=${encodeURIComponent(q)}`);
       const z = q.trim().match(/^(\d{5})(-\d{4})?$/);
       if (z) { // a ZIP code: its page, opened next to its main county and metro
+        if (!zipList) zipList = getJSON(`${CONFIG.base}/zips.json`).then((a) => new Set(a)).catch(() => new Set());
+        if (!(await zipList).has(z[1])) return [{ type: "nozip", name: z[1] }];
         try {
           const d = await this.location(`zcta-${z[1]}`);
           return [{ id: d.id, name: d.name, type: "zip", go: [d.id, ...(d.parents || [])] }];

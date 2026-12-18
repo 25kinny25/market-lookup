@@ -276,8 +276,8 @@ def places_index(county_to_cbsa, cbsa_names, county_names):
         seen[name] = True
         item = {"id": f"place-{key}", "name": name, "type": "place", "go": go}
         if p.get("other_counties"):
-            item["also"] = [f"{county_names.get(c, c)} ({pc}% of residents)" for c, pc in p["other_counties"] if pc >= 1] or \
-                [county_names.get(c, c) for c, _ in p["other_counties"]]
+            item["also"] = [f"{county_names.get(c, c)} ({pc}% of residents)" if pc >= 1 else f"{county_names.get(c, c)} (under 1% of residents)"
+                            for c, pc in p["other_counties"]]
         items.append(item)
     return items
 
@@ -1233,6 +1233,9 @@ def main():
     except Exception as e:  # noqa: BLE001  ZIP pages are extra
         M.log(f"ZIPs: failed ({e}); ZIP pages skipped")
         zip_pages = {}
+
+    # the list of ZIPs with pages, so a ZIP search never asks for a page that doesn't exist
+    (DATA / "zips.json").write_text(json.dumps(sorted(i.split("-", 1)[1] for i in zip_pages), separators=(",", ":")), encoding="utf-8")
 
     print("Ranking every figure against its peers...", flush=True)
     ranks = {}  # id -> {metric: [rank, of]}  (1 = best: highest where higher is better, lowest where lower is better)

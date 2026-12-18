@@ -118,7 +118,7 @@ METRICS = {
     "fed_lq": ("Federal job concentration vs US (location quotient, US = 1.0)", "ratio", "BLS QCEW", "https://www.bls.gov/cew/"),
     "top_lq": ("Most concentrated industry vs US (location quotient, US = 1.0)", "ratio", "BLS QCEW", "https://www.bls.gov/cew/"),
     "office_jobs_share": ("Office-using share of private jobs", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
-    "office_jobs_k": ("Office-using jobs (size of the office tenant base)", "thousand", "BLS QCEW", "https://www.bls.gov/cew/"),
+    "office_jobs_k": ("Office-using jobs (size of the office tenant base)", "thousands", "BLS QCEW", "https://www.bls.gov/cew/"),
     "health_jobs_g5": ("Healthcare job growth since 2019 (private NAICS 62)", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
     "retail_jobs_g5": ("Retail trade job growth since 2019 (private NAICS 44-45)", "%", "BLS QCEW", "https://www.bls.gov/cew/"),
     "industrial_jobs_g5": ("Industrial job growth since 2019 (manufacturing, wholesale, transportation and warehousing)", "%", "BLS QCEW", "https://www.bls.gov/cew/"),

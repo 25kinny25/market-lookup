@@ -16,7 +16,7 @@
   };
   const asOf = (p) => {
     if (!p) return "";
-    let t = p.split(" (")[0].replace(/ annual,.*$/, " annual").replace(/, (information|manufacturing|NAICS|private).*$/i, "");
+    let t = p.split(" (")[0].replace(/ annual( averages?| average)?,.*$/, " annual").replace(/, (information|manufacturing|NAICS|private).*$/i, "");
     return t.length > 34 ? t.slice(0, 32) + "…" : t;
   };
 
@@ -62,7 +62,7 @@
       case "pts": return sign(v, n1(v) + " pts");
       case "$": return money(v);
       case "$/month": return "$" + Math.round(v).toLocaleString("en-US") + "/mo";
-      case "thousands": return v >= 1000 ? (v / 1000).toFixed(2) + "M" : n1(v) + "K";
+      case "thousands": case "thousand": return v >= 1000 ? (v / 1000).toFixed(2) + "M" : n1(v) + "K";
       case "ratio": return v.toFixed(2);
       case "count": return Math.round(v).toLocaleString("en-US");
       case "year": return String(Math.round(v));
@@ -263,7 +263,8 @@
       if (out.length >= 3) break;
       const [v, from, per, x] = pickVal(d, k, backups);
       if (v == null || !meta.metrics[k]) continue;
-      const uv = us && us.metrics[k] ? us.metrics[k].value : null;
+      const isSize = ["thousands", "thousand", "count", "thousand sq ft"].includes(unitOf(k));
+      const uv = !isSize && us && us.metrics[k] ? us.metrics[k].value : null;
       const m = x.metrics[k], b = dirFor(k);
       let where = "";
       if (m.pct != null) {
@@ -362,7 +363,7 @@
       list.replaceChildren(...hits.map((h, i) => {
         const tag = { place: "Town", county: "County", micro: "Micro area", metro: "Metro", zip: "ZIP" }[h.type] || "Area";
         const li = el("li", { role: "option", "data-i": i },
-          el("span", { class: "tag", text: tag }), el("span", { class: "nm", text: h.type === "place" ? placeName(h.name) : h.name }));
+          el("span", { class: "tag", text: tag }), el("span", { class: "nm", text: h.type === "place" ? placeName(h.name) : h.type === "zip" ? h.name.replace(/^ZIP /, "") : h.name }));
         if (columns.length) {
           const add = el("button", { type: "button", class: "add", text: "+ Compare" });
           add.addEventListener("mousedown", (ev) => { ev.preventDefault(); ev.stopPropagation(); pick(h, true); });
@@ -430,7 +431,7 @@
     const chips = columns.map((c, i) => {
       const x = el("button", { type: "button", class: "x", "aria-label": "Remove " + c.name, text: "×" });
       x.addEventListener("click", () => { columns.splice(i, 1); if (!columns.length) context = ""; update(); });
-      return el("span", { class: "chip" + (i === 0 ? " first" : "") }, el("span", { class: "tag", text: levelTag(c) }), el("span", { text: c.name.replace(/ (metro|micro) area$/i, ""), title: c.name }), x);
+      return el("span", { class: "chip" + (i === 0 ? " first" : "") }, el("span", { class: "tag", text: levelTag(c) }), el("span", { text: c.name.replace(/ (metro|micro) area$/i, "").replace(/^ZIP /, ""), title: c.name }), x);
     });
     const add = el("button", { type: "button", class: "chip chip-add", text: "+ Add a location to compare" });
     add.addEventListener("click", () => { q.focus(); });
@@ -909,11 +910,12 @@
     const keys = lens !== "Overview" && meta.lenses[lens] ? meta.lenses[lens].key : ONE_KEYS.Overview;
     const rows = [];
     for (const alt of keys) {
-      if (rows.length >= 10) break;
+      if (rows.length >= 9) break;
       const k = alt.split("|").find((o) => meta.metrics[o] && pickVal(d, o, backups)[0] != null);
       if (!k || rows.some((r) => r.k === k)) continue;
       const [v, from, per, x] = pickVal(d, k, backups);
-      const uv = us && us.metrics[k] ? us.metrics[k].value : null;
+      const isSize = ["thousands", "thousand", "count", "thousand sq ft"].includes(unitOf(k));
+      const uv = !isSize && us && us.metrics[k] ? us.metrics[k].value : null;
       rows.push({ k, v, from, per, src: x.metrics[k].source || meta.metrics[k].source, uv });
     }
     const fl = flags(d, backups);
@@ -936,7 +938,7 @@
         el("thead", {}, el("tr", {}, el("th", { text: "Key figure" }), el("th", { class: "num", text: short(d) }), el("th", { class: "num", text: "US" }), el("th", { text: "As of" }), el("th", { text: "Source" }))),
         el("tbody", {}, ...rows.map((r) => el("tr", {}, el("th", { scope: "row", text: labelOf(r.k) + (r.from ? ` (${r.from})` : "") }),
           el("td", { class: "num", text: fmt(r.k, r.v) }), el("td", { class: "num", text: r.uv != null ? fmt(r.k, r.uv) : "—" }),
-          el("td", { text: r.per }), el("td", { text: r.src }))))),
+          el("td", { text: asOf(r.per) + (lagged(r.per) ? " (lagged)" : "") }), el("td", { text: r.src }))))),
       el("h2", { text: "Caveats" }),
       el("ul", {}, ...caveats.map((t) => el("li", { text: t }))));
     return one;
@@ -1160,7 +1162,8 @@
     Industrial: { k: "jobs_k", word: "jobs", opts: [0, 5, 10, 25, 50], def: 10 },
     Multifamily: { k: "households_k", word: "households", opts: [0, 5, 10, 25, 50], def: 10 },
   };
-  const sizeOf = (r, sz) => (r.m[sz.k] != null ? r.m[sz.k] : null);
+  // towns have no job counts, so every town is sized by population; counties and metros by the type's own measure
+  const sizeOf = (r, sz) => (r.l === "place" ? r.m.pop_k ?? null : r.m[sz.k] != null ? r.m[sz.k] : null);
   function screenScore(rows, type) {
     const dirOf = (k) => LENS_BETTER[k] ?? (meta.metrics[k] || {}).better ?? 0;
     const sz = SIZE[type] || SIZE.Retail;
@@ -1169,14 +1172,14 @@
     if (keys.includes("job_g1") && keys.includes("job_g1_annual")) keys = keys.filter((k) => k !== (cover("job_g1") >= cover("job_g1_annual") ? "job_g1_annual" : "job_g1"));
     keys = keys.filter((k) => dirOf(k) && meta.metrics[k] && cover(k) >= Math.max(3, rows.length * 0.5)).slice(0, 6);
     // small bases swing: growth rates are pulled toward the list average in proportion to size (weight = size / (size + median size))
-    const sizes = rows.map((r) => sizeOf(r, sz) ?? r.m.pop_k).filter((v) => v != null).sort((a, b) => a - b);
+    const sizes = rows.map((r) => sizeOf(r, sz)).filter((v) => v != null).sort((a, b) => a - b);
     const med = sizes.length ? sizes[Math.floor(sizes.length / 2)] : 0;
     const shrunk = {};
     for (const k of keys) {
       if (!isChange(k) || !med) continue;
       const vs = rows.map((r) => r.m[k]).filter((v) => v != null);
       const mean = vs.reduce((a, b) => a + b, 0) / (vs.length || 1);
-      shrunk[k] = (r) => { const sv = sizeOf(r, sz) ?? r.m.pop_k; const w = sv != null ? sv / (sv + med) : 0.5; return mean + (r.m[k] - mean) * w; };
+      shrunk[k] = (r) => { const sv = sizeOf(r, sz); const w = sv != null ? sv / (sv + med) : 0; return mean + (r.m[k] - mean) * w; };
     }
     const val = (r, k) => (r.m[k] == null ? null : shrunk[k] ? shrunk[k](r) : r.m[k]);
     const pct = {};
@@ -1193,7 +1196,10 @@
     const need = Math.max(2, Math.ceil(keys.length / 2));
     const scored = rows.map((r) => {
       const ps = keys.filter((k) => r.m[k] != null).map((k) => pct[k](val(r, k)));
-      return { r, n: ps.length, size: sizeOf(r, sz), score: ps.length >= need ? (ps.reduce((a, b) => a + b, 0) / ps.length) * 100 : null };
+      const size = sizeOf(r, sz);
+      // a county or metro whose size BLS hides isn't scored: its growth rates can't be weighed
+      const ok = ps.length >= need && (size != null || r.l === "place" || sz.k === "pop_k");
+      return { r, n: ps.length, size, score: ok ? (ps.reduce((a, b) => a + b, 0) / ps.length) * 100 : null };
     });
     scored.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || (b.r.m.pop_k || 0) - (a.r.m.pop_k || 0));
     return { keys, scored, need, dirOf, sz, shrunk: Object.keys(shrunk), med };
@@ -1257,7 +1263,7 @@
           el("td", { class: "num", "data-label": "Population", text: x.r.m.pop_k != null ? fmt("pop_k", x.r.m.pop_k) : "—" }),
           sz.k !== "pop_k" ? el("td", { class: "num", "data-label": sz.word, text: x.size != null ? (x.size >= 1000 ? (x.size / 1000).toFixed(2) + "M" : x.size.toFixed(1) + "K") : "—" }) : null,
           el("td", { class: "num fit", "data-label": "Fit", title: `Based on ${x.n} of ${keys.length} measures` },
-            x.score == null ? "too little data" : String(Math.round(x.score)), x.score == null ? "" : el("span", { class: "bar", style: `width:${Math.round(x.score / 2)}px` })),
+            x.score == null ? (x.size == null && x.r.l !== "place" && sz.k !== "pop_k" ? "size hidden by BLS" : "too little data") : String(Math.round(x.score)), x.score == null ? "" : el("span", { class: "bar", style: `width:${Math.round(x.score / 2)}px` })),
           ...show.map((k) => {
             const b = (x.r.b || []).includes(k);
             return el("td", { class: "num" + (b ? " borrow" : ""), "data-label": meta.metrics[k].label, title: b ? "County figure (not published for towns)" : "", text: fmt(k, x.r.m[k]) });

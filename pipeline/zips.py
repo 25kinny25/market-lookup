@@ -170,34 +170,36 @@ def aliases(place_names, zip_ids, town_ids, out_dir):
     zgrid = Grid({k: v for k, v in zc.items() if k in zip_ids})
     pgrid = Grid({k: v for k, v in pl.items() if f"place-{k}" in town_ids})
     zf = zipfile.ZipFile(io.BytesIO(body))
-    name = next(n for n in zf.namelist() if n.endswith(".txt"))
     shards = {}
     n = 0
-    with zf.open(name) as fh:
-        for r in csv.DictReader(io.TextIOWrapper(fh, encoding="utf-8-sig", errors="replace"), delimiter="|"):
-            if r.get("feature_class") != "Populated Place":
-                continue
-            st = M.FIPS_TO_ABBR.get((r.get("state_numeric") or "").zfill(2))
-            nm = (r.get("feature_name") or "").strip()
-            lat, lon = M.num(r.get("prim_lat_dec")), M.num(r.get("prim_long_dec"))
-            if not st or not nm or not lat or not lon:
-                continue
-            key = f"{nm.lower()}|{st.lower()}"
-            if key in place_names:
-                continue
-            z, zmi = zgrid.nearest(lat, lon)
-            if not z or zmi > 15:
-                continue
-            p, pmi = pgrid.nearest(lat, lon)
-            county = (r.get("state_numeric") or "").zfill(2) + (r.get("county_numeric") or "").zfill(3)
-            rec = [z, f"county-{county}", f"place-{p}" if p else "", pl[p][2] if p else "", round(pmi, 1) if pmi else None]
-            letter = re.sub(r"[^a-z]", "", nm.lower())[:1] or "_"
-            shard = shards.setdefault(letter, {})
-            if key in shard:  # same name twice in a state (subdivisions): keep the first, it is usually the main one
-                continue
-            shard[key] = rec
-            n += 1
+    for name in [x for x in zf.namelist() if x.lower().endswith(".txt")]:  # the national file holds one text file per state
+        with zf.open(name) as fh:
+            for r in csv.DictReader(io.TextIOWrapper(fh, encoding="utf-8-sig", errors="replace"), delimiter="|"):
+                if r.get("feature_class") != "Populated Place" or "(historical)" in (r.get("feature_name") or ""):
+                    continue
+                st = M.FIPS_TO_ABBR.get((r.get("state_numeric") or "").zfill(2))
+                nm = (r.get("feature_name") or "").strip()
+                lat, lon = M.num(r.get("prim_lat_dec")), M.num(r.get("prim_long_dec"))
+                if not st or not nm or not lat or not lon:
+                    continue
+                key = f"{nm.lower()}|{st.lower()}"
+                if key in place_names:
+                    continue
+                z, zmi = zgrid.nearest(lat, lon)
+                if not z or zmi > 15:
+                    continue
+                p, pmi = pgrid.nearest(lat, lon)
+                county = (r.get("state_numeric") or "").zfill(2) + (r.get("county_numeric") or "").zfill(3)
+                rec = [z, f"county-{county}", f"place-{p}" if p else "", pl[p][2] if p else "", round(pmi, 1) if pmi else None]
+                letter = re.sub(r"[^a-z]", "", nm.lower())[:1] or "_"
+                shard = shards.setdefault(letter, {})
+                if key in shard:  # same name twice in a state (subdivisions): keep the first, it is usually the main one
+                    continue
+                shard[key] = rec
+                n += 1
     out_dir.mkdir(parents=True, exist_ok=True)
+    for letter in "abcdefghijklmnopqrstuvwxyz_":  # every letter has a file, so a lookup never hits a missing page
+        shards.setdefault(letter, {})
     for letter, d in shards.items():
         (out_dir / f"{letter}.json").write_text(json.dumps(d, separators=(",", ":")), encoding="utf-8")
     M.log(f"Name lookup: {n:,} named places that are not Census towns, matched to their nearest ZIP and town")
