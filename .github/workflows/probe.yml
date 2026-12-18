@@ -28,6 +28,7 @@ jobs:
           FRED_API_KEY:   ${{ secrets.FRED_API_KEY }}
           HUD_API_TOKEN:  ${{ secrets.HUD_API_TOKEN }}
           BEA_API_KEY:    ${{ secrets.BEA_API_KEY }}
+          DATA_GOV_API_KEY: ${{ secrets.DATA_GOV_API_KEY }}
         run: cd pipeline/probe && python probe.py > probe_out.txt 2>&1 || true
       - name: Save the printout to the probe-output branch (maintenance only; the site never reads it)
         run: |
